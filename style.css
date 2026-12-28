@@ -1,0 +1,32 @@
+:root{color-scheme:dark;--ground:#0e3b36;--deep:#092824;--card:#f7ecc9;--ink:#1b2a27;--go:#ffb61e;--text:#f3f7f2;--player:max(200px,min(56.25vw,270px))}
+*{box-sizing:border-box}
+html{background:var(--ground)}
+body{margin:0 auto;max-width:480px;min-height:100dvh;padding:18px 16px 32px;color:var(--text);font:17px/1.45 system-ui,sans-serif}
+body.staged{padding-bottom:calc(var(--player) + 32px)}
+h1{font-size:30px;line-height:1.1;letter-spacing:-.02em;margin:10px 0 10px;text-wrap:balance;overflow-wrap:anywhere}
+h2{font-size:18px;margin:24px 0 8px}
+p{margin:0 0 14px}.small{font-size:15px;margin-top:16px}
+button,input{font:600 17px system-ui,sans-serif;min-height:48px;border-radius:10px;border:0}
+button{padding:10px 16px;background:var(--deep);color:var(--text);cursor:pointer;touch-action:manipulation}
+button.go{display:block;width:100%;min-height:58px;margin:18px 0;background:var(--go);color:var(--ink);font-size:20px}
+button:disabled{opacity:.45}
+button[aria-pressed=true]{background:var(--card);color:var(--ink)}
+:focus-visible{outline:3px solid var(--go);outline-offset:3px}
+input{width:100%;padding:8px 14px;background:var(--card);color:var(--ink)}input::placeholder{color:#5d6b60;font-weight:400}
+.names{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.choice,.rivals{display:flex;flex-wrap:wrap;gap:8px}.choice button{flex:1}
+.score{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:15px;min-height:24px}.score .on{font-weight:700;color:var(--go)}.score i{font-style:normal}
+.line{display:flex;gap:6px;align-items:stretch;overflow-x:auto;margin:0 -16px;padding:8px 16px}
+.film{flex:0 0 94px;min-height:104px;padding:10px;border-radius:8px;background:var(--card);color:var(--ink);font-size:13px;line-height:1.25;overflow-wrap:break-word}
+.film b{display:block;font-size:24px;line-height:1.1;margin-bottom:6px;letter-spacing:-.02em}
+.film.big{margin-bottom:14px;padding:20px;font-size:22px;min-height:0}.film.big b{font-size:60px}.film.lost{opacity:.6}
+.slot{flex:0 0 48px;padding:0;border:2px dashed #7fa79d;background:none}
+.slot[aria-pressed=true]{border-style:solid;border-color:var(--go);background:var(--go)}
+details{margin-top:8px}summary{min-height:44px;padding:10px 0;cursor:pointer;font-size:15px}
+textarea{width:100%;height:140px;margin-top:10px;padding:10px;border-radius:8px;border:0;background:var(--deep);color:var(--text);font:12px/1.4 ui-monospace,monospace}
+#stage{position:fixed;left:0;right:0;bottom:0;height:var(--player);max-width:480px;margin:0 auto;background:#000}
+#stage.away{transform:translateY(calc(100% + 40px))}
+#stage iframe{display:block;width:100%;height:100%;border:0}
+[hidden]{display:none!important}
+#data{display:block;margin:28px auto 0;min-height:44px;background:none;font-size:14px;font-weight:400;text-decoration:underline}
+@media (max-height:620px){h1{font-size:24px;margin:4px 0}body{padding-top:8px}}
