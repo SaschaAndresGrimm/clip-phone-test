@@ -59,9 +59,9 @@ export function openPhone(code) {
     switch (state.phase) {
       case 'lobby': return [head, el('h1', {}, 'You’re in'), el('p', {}, 'Teammates can scan the code and pick the same team.'),
         el('p', {}, `Teams so far: ${state.teams.map(t => t.name).join(', ')}.`),
-        button('Everyone is in: start', () => send({type: 'begin'}), 'go'), button('Change team', () => { choosing = true; draw(); }, 'quiet')];
+        startButton(), button('Change team', () => { choosing = true; draw(); }, 'quiet')];
       case 'loading': return [head, el('h1', {}, mine ? 'You’re next' : `${other} are next`), el('p', {}, 'The clip is loading on the shared screen.'),
-        mine && button('Try another clip', () => send({type: 'skip'}), 'quiet'), own];
+        mine && state.mode !== 'files' && button('Try another clip', () => send({type: 'skip'}), 'quiet'), own];
       case 'ready': return state.solo ? [head, el('h1', {}, 'Ready to play'), button('Start the clip', () => send({type: 'start'}), 'go'), own]
         : mine ? [head, el('h1', {}, armed ? 'Now lay it face down' : 'Your turn'),
         el('p', {}, armed ? 'The clip starts on the shared screen. Look up!' : 'Tap Ready, then lay this phone face down to start the clip.'),
@@ -86,6 +86,12 @@ export function openPhone(code) {
       ...state.teams.map((t, i) => button(`Join ${t.name}`, () => pickTeam({index: i}), `teambutton c${i}`)),
       state.phase !== 'lobby' ? el('p', {}, 'The game has started, so you can join an existing team.')
         : state.teams.length < 4 && el('form', {className: 'join', onsubmit: e => { e.preventDefault(); const name = nameInput.value.trim(); if (name) { save('team', name); pickTeam({name}); } }}, nameInput, el('button', {type: 'submit'}, 'Create'))];
+  }
+
+  function startButton() {
+    const b = button('Everyone is in: start', () => send({type: 'begin'}), 'go');
+    b.disabled = !state.canStart;
+    return b;
   }
 
   function lockButton() {

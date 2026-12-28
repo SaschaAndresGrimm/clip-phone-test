@@ -2,11 +2,13 @@
 import {newGame, openGaps, resolveTurn, awardStar, nextTurn, ranking, shuffle, TARGET, MAX_MISSES} from './rules.js';
 import {FILMS} from './films.js';
 import {Clips, CLIP_SECONDS, since} from './clips.js';
+import {LocalClips, readFiles} from './local.js';
 import {openRoom} from './net.js';
 import {el, button, stars, count, gapName, keepAwake} from './ui.js';
 import qrcode from './vendor/qrcode.mjs';
 
 const DISAGREE_SECONDS = 25;
+const MIN_OWN_FILMS = 8;
 export const MAX_TEAMS = 4;
 
 export async function openHost() {
@@ -19,9 +21,16 @@ export async function openHost() {
   const record = [];
   let turn = 0;
   const log = entry => record.push({turn, ...entry});
-  const clips = new Clips('player', log);
+  const youtube = new Clips('player', log), local = new LocalClips(log);
+  let clips = youtube;
   // Opened during the first tap, so the browser allows sound later.
-  const playerOpen = clips.open(FILMS[0].themes[0][0]);
+  const playerOpen = youtube.open(FILMS[0].themes[0][0]);
+
+  let own = {films: [], skipped: []};
+  const picker = el('input', {type: 'file', accept: 'audio/*', multiple: '', className: 'picker', 'aria-label': 'Choose music files'});
+  root.append(picker);
+  picker.onchange = () => { own = readFiles(picker.files, FILMS); render(); };
+  const canStart = () => teams.length > 0 && (mode !== 'files' || own.films.length >= MIN_OWN_FILMS);
 
   const teams = [];           // {name, phones: Set}
   let online = [];
@@ -66,7 +75,7 @@ export async function openHost() {
     const mine = game && team === game.active;
     const slot = game && openGaps(active().films).includes(m.slot) ? m.slot : null;
     if (m.type === 'begin' && (phase === 'lobby' || phase === 'over')) begin();
-    else if (m.type === 'mode' && phase === 'lobby' && ['mix', 'theme', 'trailer'].includes(m.mode)) { mode = m.mode; render(); }
+    else if (m.type === 'mode' && phase === 'lobby' && ['mix', 'theme', 'trailer', 'files'].includes(m.mode)) { mode = m.mode; render(); }
     else if (m.type === 'skip' && phase === 'loading' && mine) clips.skipCurrent();
     else if (m.type === 'start' && phase === 'ready' && mine) startClip(m.how === 'face down' ? 'face down' : 'tap');
     else if (m.type === 'pick' && phase === 'placing' && mine && slot !== null) { pick = slot; render(); }
@@ -82,18 +91,24 @@ export async function openHost() {
 
   // ---- the game ----
   async function begin() {
-    if (!teams.length) return;
+    if (!canStart()) return;
+    clips = mode === 'files' ? local : youtube;
     phase = 'loading';
     record.length = 0;
     turn = 1;
-    game = newGame(teams.map(t => t.name), mode === 'trailer' ? FILMS.filter(f => f.trailers.length) : FILMS);
+    game = newGame(teams.map(t => t.name), filmsFor(mode));
     log({event: 'game', teams: teams.length, phones: online.length, mode, screen: `${innerWidth}x${innerHeight}`});
     render();
-    await playerOpen;
+    if (clips === youtube) await playerOpen;
     preloadNext();
     turnStart();
   }
+  function filmsFor(m) {
+    if (m === 'files') return own.films;
+    return m === 'mix' ? FILMS : FILMS.filter(f => f[m + 's'].length);
+  }
   function candidates(film) {
+    if (film.file) return [{film, kind: 'theme', id: 'own file', file: film.file}];
     const kinds = mode === 'mix' ? shuffle(['theme', 'trailer']) : [mode];
     return kinds.flatMap(kind => film[kind + 's'].map(([id, start]) => ({film, kind, id, start})));
   }
@@ -184,7 +199,7 @@ export async function openHost() {
   // ---- what phones see ----
   function publicState() {
     return {
-      phase, mode, target: TARGET, maxMisses: MAX_MISSES,
+      phase, mode, canStart: canStart(), target: TARGET, maxMisses: MAX_MISSES,
       teams: teams.map((t, i) => ({name: t.name, phones: [...t.phones].filter(p => online.includes(p)), ...(game?.players[i] ? {stars: game.players[i].stars, misses: game.players[i].misses, films: game.players[i].films} : {})})),
       members: Object.fromEntries(teams.flatMap((t, i) => [...t.phones].map(p => [p, i]))),
       active: game?.active ?? null, solo: game?.solo ?? false, over: game?.over ?? false,
@@ -237,7 +252,7 @@ export async function openHost() {
   function drawStage() {
     const loading = preload && !preload.done && !playing;
     const big = playing && picture && current.kind === 'trailer';
-    stage.className = big ? 'big' : playing || loading ? 'small' : 'away';
+    stage.className = clips === local ? 'away' : big ? 'big' : playing || loading ? 'small' : 'away';
     document.body.classList.toggle('staged', stage.className === 'small');
   }
   function bars() {
@@ -266,19 +281,25 @@ export async function openHost() {
     const list = el('div', {className: 'lobbyteams'}, ...teams.map((t, i) => el('div', {className: `team c${i} on`}, el('b', {}, t.name), el('span', {}, t.phones.size === 1 ? '1 phone' : `${t.phones.size} phones`))));
     if (!teams.length) list.append(el('p', {}, 'No teams yet.'));
     const go = button('Start the game', () => act(0, {type: 'begin'}), 'go');
-    go.disabled = !teams.length;
-    const modes = el('div', {className: 'choice', role: 'group', 'aria-label': 'Clips'}, ...[['mix', 'Mix'], ['theme', 'Themes'], ['trailer', 'Trailers']].map(([id, label]) => {
+    go.disabled = !canStart();
+    const modes = el('div', {className: 'choice', role: 'group', 'aria-label': 'Clips'}, ...[['mix', 'Mix'], ['theme', 'Themes'], ['trailer', 'Trailers'], ['files', 'My music files']].map(([id, label]) => {
       const b = button(label, () => act(0, {type: 'mode', mode: id}));
       b.setAttribute('aria-pressed', mode === id);
       return b;
     }));
-    const right = el('div', {}, el('h1', {}, 'Scan to join'), el('p', {}, `Every team needs at least one phone. Up to ${MAX_TEAMS} teams.`), list, el('h2', {}, 'Clips'), modes, go);
+    const right = el('div', {}, el('h1', {}, 'Scan to join'), el('p', {}, `Every team needs at least one phone. Up to ${MAX_TEAMS} teams.`), list, el('h2', {}, 'Clips'), modes, mode === 'files' ? ownFiles() : '', go);
     if (old) old.lastChild.replaceWith(right);
     else center.replaceChildren(el('div', {className: 'lobby'}, el('div', {className: 'code'}, qr(url), el('b', {}, room.code), el('span', {}, url.replace(/^https?:\/\//, '').replace(/\?.*/, ''))), right));
     foot.replaceChildren();
   }
+  function ownFiles() {
+    const {films, skipped} = own;
+    const status = !films.length && !skipped.length ? `Name each file like “Jaws (1975).mp3”. You need at least ${MIN_OWN_FILMS} films. The files stay on this device.`
+      : `${count(films.length)} ready${films.length < MIN_OWN_FILMS ? `, at least ${MIN_OWN_FILMS} needed` : ''}.${skipped.length ? ` Skipped, because the name has no known film or year, or is a repeat: ${skipped.slice(0, 4).join(', ')}${skipped.length > 4 ? ` and ${skipped.length - 4} more` : ''}.` : ''}`;
+    return el('div', {className: 'own'}, button('Choose files', () => picker.click(), 'quiet'), el('p', {}, status));
+  }
   function loading() {
-    say(`${active().name}, you’re next`, el('p', {}, 'The next clip is loading in the corner. If an ad has a Skip button, use it.'), fromScreen('Try another clip', {type: 'skip'}));
+    say(`${active().name}, you’re next`, clips === youtube && el('p', {}, 'The next clip is loading in the corner. If an ad has a Skip button, use it.'), clips === youtube && fromScreen('Try another clip', {type: 'skip'}));
     foot.replaceChildren(line(active().films));
   }
   function ready() {

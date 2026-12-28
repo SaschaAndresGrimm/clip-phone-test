@@ -12,7 +12,8 @@ button:disabled{opacity:.5;cursor:default}button[aria-pressed=true]{background:v
 :focus-visible{outline:3px solid var(--card);outline-offset:3px}
 input{min-width:0;width:100%;padding:8px 14px;background:var(--card);color:var(--ink)}input::placeholder{color:#5d6b60;font-weight:400}
 .join{display:flex;gap:8px;margin:0 0 14px}
-.choice{display:flex;gap:8px;margin-bottom:22px}
+.picker{display:none}.own{max-width:34em;margin:-8px 0 18px}.own p{margin:8px 0 0;font-size:16px!important}
+.choice{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:22px}
 .film{border-radius:8px;background:var(--card);color:var(--ink)}
 .front,.phone main{max-width:480px;margin:0 auto;padding:24px 18px 40px}
 .front .go{width:100%;margin:8px 0 14px}

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {newGame, fits, openGaps, resolveTurn, awardStar, nextTurn, ranking, TARGET, MAX_STARS} from './rules.js';
 import {FILMS} from './films.js';
+import {filmFromName, readFiles} from './local.js';
 
 const film = year => ({title: String(year), year});
 const game = (years, players = 3) => ({
@@ -53,6 +54,17 @@ test('stars are capped, turns go round, ranking uses films then stars', () => {
   nextTurn(g); nextTurn(g); nextTurn(g);
   assert.equal(g.active, 0);
   assert.equal(ranking(g)[0].name, 'P0');
+});
+test('music files are matched by name', () => {
+  const read = n => { const f = filmFromName(n, FILMS); return f && `${f.title} ${f.year}`; };
+  assert.equal(read('Jaws (1975).mp3'), 'Jaws 1975');
+  assert.equal(read('12 Angry Men (1957).mp3'), '12 Angry Men 1957');
+  assert.equal(read('03 - Amélie (2001) theme.m4a'), 'Amélie 2001');
+  assert.equal(read('John Williams - E.T. Flying Theme.mp3'), 'E.T. 1982');
+  assert.equal(read('star_wars main title.mp3'), 'Star Wars 1977');
+  assert.equal(read('Holiday mix.mp3'), null);
+  const {films, skipped} = readFiles([{name: 'Jaws.mp3'}, {name: 'jaws (1975).mp3'}, {name: 'x.mp3'}], FILMS);
+  assert.deepEqual([films.length, skipped.length], [1, 2]);
 });
 test('every film has a year and a clip, and a new game deals one film each', () => {
   for (const f of FILMS) assert.ok(f.year > 1900 && f.trailers.length + f.themes.length > 0, f.title);
