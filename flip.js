@@ -26,4 +26,3 @@ function when(test, holdMs) {
   return {promise, cancel() { listeners.delete(check); clearTimeout(timer); }};
 }
 export const whenFaceDown = () => when(u => u < -0.85, 400);
-export const whenFaceUp = () => when(u => u > 0.3, 300);

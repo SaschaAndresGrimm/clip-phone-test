@@ -70,14 +70,15 @@ export class Clips {
 
   skipCurrent() { this.skip = true; }
 
-  // Plays a ready clip. Times follow the playback position, so an ad cannot shift the beep or the end.
-  async play(clip, {onStart, onSlow, onBeep}) {
+  // Plays a ready clip. Times follow the playback position, so an ad cannot shift them.
+  // onPicture comes once YouTube's title should have faded.
+  async play(clip, {onStart, onSlow, onPicture}) {
     const t0 = performance.now();
     const from = this.yt.getCurrentTime();
     this.stopped = false;
     this.heard = [];
     this.yt.playVideo();
-    let started = false, slow = false, beeped = false, result = 'finished';
+    let started = false, slow = false, pictured = false, result = 'finished';
     for (;;) {
       await wait(100);
       const played = this.yt.getCurrentTime() - from;
@@ -93,7 +94,7 @@ export class Clips {
         this.log({event: 'slow start', id: clip.id, heard: this.heard.join(', ')});
         onSlow();
       }
-      if (!beeped && played > 6) { beeped = true; onBeep(); }
+      if (!pictured && played > 6) { pictured = true; onPicture(); }
       if (played >= CLIP_SECONDS || this.yt.getPlayerState() === 0) break;
     }
     this.yt.pauseVideo();
@@ -102,7 +103,7 @@ export class Clips {
   }
 
   stop() { this.stopped = true; }
-  close() { this.job++; this.stopped = true; this.yt?.stopVideo(); }
+  close() { this.job++; this.stopped = true; this.yt?.stopVideo?.(); }
 }
 
 export const since = t0 => Math.round((performance.now() - t0) / 100) / 10;

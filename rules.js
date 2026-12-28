@@ -1,4 +1,4 @@
-// Game rules only: no screen or player code, so they can be reused for rooms.
+// Game rules only: no screen or player code, so they can be tested alone. A player is a team of one or more people.
 export const TARGET = 5;
 export const MAX_MISSES = 3;
 export const START_STARS = 2;

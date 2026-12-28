@@ -1,0 +1,319 @@
+// The shared screen. It owns the game; phones only send taps and draw what they are sent.
+import {newGame, resolveTurn, awardStar, nextTurn, ranking, shuffle, TARGET, MAX_MISSES} from './rules.js';
+import {FILMS} from './films.js';
+import {Clips, CLIP_SECONDS, since} from './clips.js';
+import {openRoom} from './net.js';
+import {el, button, stars, count, gapName, keepAwake} from './ui.js';
+import qrcode from './vendor/qrcode.mjs';
+
+const DISAGREE_SECONDS = 25;
+export const MAX_TEAMS = 4;
+
+export async function openHost() {
+  const root = document.getElementById('root');
+  document.body.className = 'host';
+  const top = el('header'), center = el('section', {id: 'center'}), foot = el('footer'), stage = el('div', {id: 'stage', className: 'away'}, el('div', {id: 'player'}));
+  root.replaceChildren(top, center, stage, foot);
+  center.append(el('h1', {}, 'Opening a game…'));
+
+  const record = [];
+  let turn = 0;
+  const log = entry => record.push({turn, ...entry});
+  const clips = new Clips('player', log);
+  // Opened during the first tap, so the browser allows sound later.
+  const playerOpen = clips.open(FILMS[0].themes[0][0]);
+
+  const teams = [];           // {name, phones: Set}
+  let online = [];
+  let mode = 'mix', phase = 'lobby', game = null, preload = null, current = null, played = null, room;
+  let pick = null, bets = [], passed = new Set(), result = null, playing = false, picture = false, slow = false, deadline = 0, timer = null, starGiven = false;
+
+  try {
+    room = await openRoom({onMessage, onPhones: ids => { online = ids; if (game) log({event: 'phones', count: ids.length}); render(); }});
+  } catch (e) {
+    center.replaceChildren(el('h1', {}, 'No connection'), el('p', {}, 'The service that links the phones did not answer. Check the internet connection and try again.'),
+      button('Try again', () => location.reload(), 'go'));
+    return;
+  }
+  keepAwake();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) keepAwake(); });
+  render();
+
+  // ---- messages from phones ----
+  function teamOf(phone) { return teams.findIndex(t => t.phones.has(phone)); }
+  function onMessage(phone, m) {
+    if (m.type === 'team') return joinTeam(phone, m);
+    const team = teamOf(phone);
+    if (team < 0) return;
+    act(team, m);
+  }
+  function joinTeam(phone, {name, index}) {
+    let t = teams[index];
+    if (!t) {
+      const clean = String(name || '').trim().slice(0, 14);
+      if (phase !== 'lobby' || teams.length >= MAX_TEAMS || !clean) return;
+      t = teams.find(x => x.name.toLowerCase() === clean.toLowerCase());
+      if (!t) teams.push(t = {name: clean, phones: new Set()});
+    }
+    teams.forEach(x => x.phones.delete(phone));
+    t.phones.add(phone);
+    if (phase === 'lobby') for (let i = teams.length - 1; i >= 0; i--) if (!teams[i].phones.size) teams.splice(i, 1);
+    render();
+  }
+
+  // Every action, from a phone or from this screen. Anything out of turn is ignored.
+  function act(team, m) {
+    const mine = game && team === game.active;
+    const slot = Number.isInteger(m.slot) && game && m.slot >= 0 && m.slot <= active().films.length ? m.slot : null;
+    if (m.type === 'begin' && (phase === 'lobby' || phase === 'over')) begin();
+    else if (m.type === 'mode' && phase === 'lobby' && ['mix', 'theme', 'trailer'].includes(m.mode)) { mode = m.mode; render(); }
+    else if (m.type === 'skip' && phase === 'loading' && mine) clips.skipCurrent();
+    else if (m.type === 'start' && phase === 'ready' && mine) startClip(m.how === 'face down' ? 'face down' : 'tap');
+    else if (m.type === 'pick' && phase === 'placing' && mine && slot !== null) { pick = slot; render(); }
+    else if (m.type === 'lock' && phase === 'placing' && mine && pick !== null) lock();
+    else if (m.type === 'bet' && phase === 'disagree' && canBet(team) && slot !== null && slot !== pick && !bets.some(b => b.slot === slot)) { bets.push({player: team, slot}); settle(); }
+    else if (m.type === 'pass' && phase === 'disagree' && canBet(team)) { passed.add(team); settle(); }
+    else if (m.type === 'star' && phase === 'reveal' && mine && !starGiven && !game.solo) { starGiven = true; awardStar(game); render(); }
+    else if (m.type === 'note' && phase === 'reveal') log({event: 'note', text: String(m.text).slice(0, 40), id: result.id});
+    else if (m.type === 'next' && phase === 'reveal') advance();
+  }
+  const active = () => game.players[game.active];
+  const canBet = i => i !== game.active && game.players[i].stars > 0 && !passed.has(i) && !bets.some(b => b.player === i);
+
+  // ---- the game ----
+  async function begin() {
+    if (!teams.length) return;
+    phase = 'loading';
+    record.length = 0;
+    turn = 1;
+    game = newGame(teams.map(t => t.name), mode === 'trailer' ? FILMS.filter(f => f.trailers.length) : FILMS);
+    log({event: 'game', teams: teams.length, phones: online.length, mode, screen: `${innerWidth}x${innerHeight}`});
+    render();
+    await playerOpen;
+    preloadNext();
+    turnStart();
+  }
+  function candidates(film) {
+    const kinds = mode === 'mix' ? shuffle(['theme', 'trailer']) : [mode, mode === 'theme' ? 'trailer' : 'theme'];
+    return kinds.flatMap(kind => film[kind + 's'].map(([id, start]) => ({film, kind, id, start})));
+  }
+  // Loads the next clip while the teams are still busy with this one, so an ad costs less waiting.
+  function preloadNext() {
+    const p = preload = {clip: null, done: false, readyAt: 0};
+    p.promise = (async () => {
+      while (game.deck.length && preload === p) {
+        const clip = await clips.prepare(candidates(game.deck.shift()));
+        if (preload !== p) return;
+        if (clip) { p.clip = clip; break; }
+      }
+      p.done = true;
+      p.readyAt = performance.now();
+      render();
+    })();
+  }
+  async function turnStart() {
+    pick = null; bets = []; passed = new Set(); result = null; picture = slow = starGiven = false;
+    phase = 'loading';
+    render();
+    // After a quick lock and reveal, the last clip may still be stopping. Its successor starts loading only then.
+    await played;
+    const p = preload, began = performance.now();
+    if (!p) return;
+    await p.promise;
+    if (preload !== p) return;
+    const waited = p.readyAt > began;
+    log({event: 'turn', waited: waited ? since(began) : 0, readyBefore: waited ? 0 : Math.round((began - p.readyAt) / 1000)});
+    if (!p.clip) return finish();
+    phase = 'ready';
+    render();
+  }
+  async function startClip(how) {
+    const p = preload, clip = current = p.clip;
+    log({event: 'start', how});
+    phase = 'placing';
+    playing = true;
+    render();
+    played = clips.play(clip, {
+      onStart() { slow = false; render(); },
+      onSlow() { slow = true; render(); },
+      onPicture() { picture = true; render(); }
+    }).then(started => {
+      playing = false;
+      if (preload === p) preloadNext();
+      return started;
+    });
+    const started = await played;
+    if (!started && phase === 'placing') {
+      log({event: 'never started', id: clip.id});
+      return turnStart();
+    }
+    render();
+  }
+  function lock() {
+    result = {film: current.film, id: current.id};
+    clips.stop();
+    phase = 'disagree';
+    deadline = Date.now() + DISAGREE_SECONDS * 1000;
+    timer = setInterval(() => { if (Date.now() > deadline) reveal(); else render(); }, 1000);
+    settle();
+  }
+  function settle() { if (game.players.some((p, i) => canBet(i))) render(); else reveal(); }
+  function reveal() {
+    if (phase !== 'disagree') return;
+    clearInterval(timer);
+    const keeper = resolveTurn(game, result.film, pick, bets);
+    result = {...result, keeper};
+    log({event: 'reveal', film: result.film.title, right: keeper === game.active, bets: bets.length});
+    phase = 'reveal';
+    render();
+  }
+  function advance() {
+    if (game.over) return finish();
+    nextTurn(game);
+    turn++;
+    turnStart();
+  }
+  function finish() {
+    preload = null;
+    clips.close();
+    log({event: 'finished', films: game.players.map(p => p.films.length)});
+    phase = 'over';
+    render();
+  }
+
+  // ---- what phones see ----
+  function publicState() {
+    return {
+      phase, mode, target: TARGET, maxMisses: MAX_MISSES,
+      teams: teams.map((t, i) => ({name: t.name, phones: [...t.phones].filter(p => online.includes(p)), ...(game?.players[i] ? {stars: game.players[i].stars, misses: game.players[i].misses, films: game.players[i].films} : {})})),
+      members: Object.fromEntries(teams.flatMap((t, i) => [...t.phones].map(p => [p, i]))),
+      active: game?.active ?? null, solo: game?.solo ?? false, over: game?.over ?? false,
+      kind: phase === 'ready' ? preload.clip.kind : null,
+      pick, bets, waiting: phase === 'disagree' ? game.players.map((p, i) => canBet(i)) : [],
+      seconds: phase === 'disagree' ? Math.max(0, Math.ceil((deadline - Date.now()) / 1000)) : 0,
+      starGiven, headline: headline(), result: phase === 'reveal' ? {title: result.film.title, year: result.film.year, keeper: result.keeper} : null,
+      report: phase === 'over' ? report() : null
+    };
+  }
+  function headline() {
+    if (phase === 'reveal') return result.keeper === null ? 'Nobody keeps it' : result.keeper === game.active ? `${active().name} keep it` : `${game.players[result.keeper].name} take it`;
+    if (phase === 'over') {
+      const [a, b] = ranking(game);
+      if (game.solo) return `${a.name}: ${count(a.films.length)}`;
+      return b.films.length === a.films.length && b.stars === a.stars ? 'It’s a tie' : `${a.name} win`;
+    }
+    return '';
+  }
+
+  // ---- drawing ----
+  function render() {
+    room?.broadcast(publicState());
+    drawStage();
+    top.replaceChildren(...(game && phase !== 'lobby' ? game.players.map((p, i) => el('div', {className: `team c${i} ${i === game.active && phase !== 'over' ? 'on' : ''}`},
+      el('b', {}, p.name), el('span', {}, game.solo ? `${count(p.films.length)}, ${p.misses} of ${MAX_MISSES} misses` : `${p.films.length}/${TARGET} `, game.solo ? '' : el('i', {}, stars(p.stars))),
+      !p.films.length || [...teams[i].phones].some(id => online.includes(id)) ? null : el('small', {}, 'phone away'))) : []));
+    ({lobby, loading, ready, placing, disagree, reveal: revealed, over})[phase]();
+  }
+  // Small while an ad or the title may show; large once a trailer's title has faded; away when stopped.
+  function drawStage() {
+    const loading = preload && !preload.done && !playing;
+    const big = playing && picture && current.kind === 'trailer';
+    stage.className = big ? 'big' : playing || loading ? 'small' : 'away';
+    document.body.classList.toggle('staged', stage.className === 'small');
+  }
+  function bars() {
+    return el('div', {className: 'bars', 'aria-hidden': 'true'}, ...Array.from({length: 24}, (_, i) => el('i', {style: `animation-delay:${-(i * 37 % 24) / 12}s;animation-duration:${0.7 + (i * 13 % 7) / 10}s`})));
+  }
+  function line(films, onpick) {
+    const row = el('div', {className: 'line'});
+    for (let i = 0; i <= films.length; i++) {
+      const bet = bets.find(b => b.slot === i);
+      const owner = phase === 'ready' || phase === 'loading' ? null : i === pick ? game.active : bet ? bet.player : null;
+      const b = button(owner === null ? '' : game.players[owner].name, () => onpick?.(i), `slot ${owner === null ? '' : 'c' + owner}`);
+      b.setAttribute('aria-label', gapName(films, i));
+      b.disabled = !onpick;
+      row.append(b);
+      if (films[i]) row.append(el('div', {className: 'film'}, el('b', {}, String(films[i].year)), films[i].title));
+    }
+    return row;
+  }
+  const say = (title, ...rest) => center.replaceChildren(el('h1', {}, title), ...rest.filter(Boolean));
+  const fromScreen = (label, m) => button(label, () => act(game?.active ?? 0, m), 'quiet');
+
+  function lobby() {
+    const url = `${location.origin}${location.pathname}?room=${room.code}`;
+    const old = center.querySelector('.lobby');
+    const list = el('div', {className: 'lobbyteams'}, ...teams.map((t, i) => el('div', {className: `team c${i} on`}, el('b', {}, t.name), el('span', {}, t.phones.size === 1 ? '1 phone' : `${t.phones.size} phones`))));
+    if (!teams.length) list.append(el('p', {}, 'No teams yet.'));
+    const go = button('Start the game', () => act(0, {type: 'begin'}), 'go');
+    go.disabled = !teams.length;
+    const modes = el('div', {className: 'choice', role: 'group', 'aria-label': 'Clips'}, ...[['mix', 'Mix'], ['theme', 'Themes'], ['trailer', 'Trailers']].map(([id, label]) => {
+      const b = button(label, () => act(0, {type: 'mode', mode: id}));
+      b.setAttribute('aria-pressed', mode === id);
+      return b;
+    }));
+    const right = el('div', {}, el('h1', {}, 'Scan to join'), el('p', {}, `Every team needs at least one phone. Up to ${MAX_TEAMS} teams.`), list, el('h2', {}, 'Clips'), modes, go);
+    if (old) old.lastChild.replaceWith(right);
+    else center.replaceChildren(el('div', {className: 'lobby'}, el('div', {className: 'code'}, qr(url), el('b', {}, room.code), el('span', {}, url.replace(/^https?:\/\//, '').replace(/\?.*/, ''))), right));
+    foot.replaceChildren();
+  }
+  function loading() {
+    say(`${active().name}, you’re next`, el('p', {}, 'The next clip is loading in the corner. If an ad has a Skip button, use it.'), fromScreen('Try another clip', {type: 'skip'}));
+    foot.replaceChildren(line(active().films));
+  }
+  function ready() {
+    say(`${active().name}, your turn`, el('p', {}, preload.clip.kind === 'theme' ? 'A theme song. Lay your phone face down to start it.' : 'A trailer or scene. Lay your phone face down to start it. The picture follows after a few seconds.'), fromScreen('Start from here', {type: 'start'}));
+    foot.replaceChildren(line(active().films));
+  }
+  function placing() {
+    const text = slow ? 'The clip has not started. Click the small video once.' : pick === null ? 'Say the title aloud if you know it, then choose a gap on your phone.' : `${gapName(active().films, pick)}. Lock it in on your phone.`;
+    // Keep the moving bars in place, so picking a gap does not restart them.
+    if (!center.querySelector('.now')) center.replaceChildren(el('div', {className: 'now'}, bars(), el('h1', {}, ''), el('p', {}, '')));
+    center.querySelector('.bars').classList.toggle('still', !playing);
+    center.querySelector('h1').textContent = playing ? `${active().name}, when did it come out?` : `${active().name}, place the film`;
+    center.querySelector('p').textContent = text;
+    foot.replaceChildren(line(active().films, i => act(game.active, {type: 'pick', slot: i})), pick === null ? '' : fromScreen('Lock it in', {type: 'lock'}));
+  }
+  function disagree() {
+    const names = game.players.filter((p, i) => canBet(i)).map(p => p.name).join(', ');
+    say('Does anyone disagree?', el('p', {}, `${active().name} say ${gapName(active().films, pick).toLowerCase()}. Still deciding: ${names}.`),
+      el('div', {className: 'count'}, String(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)))), button('Reveal now', reveal, 'quiet'));
+    foot.replaceChildren(line(active().films));
+  }
+  function revealed() {
+    if (center.querySelector('.reveal')) return;
+    center.replaceChildren(el('div', {className: 'reveal'}, el('strong', {}, String(result.film.year)), el('h1', {}, result.film.title), el('p', {}, headline())), fromScreen(game.over ? 'See the result' : 'Next turn', {type: 'next'}));
+    foot.replaceChildren(line2(result.keeper === null ? active().films : game.players[result.keeper].films));
+  }
+  const line2 = films => el('div', {className: 'line'}, ...films.map(f => el('div', {className: 'film ' + (f === result?.film ? 'new' : '')}, el('b', {}, String(f.year)), f.title)));
+  function over() {
+    say(headline(), ...ranking(game).map(p => el('div', {className: 'final'}, el('h2', {}, `${p.name}, ${count(p.films.length)}`), line2(p.films))),
+      fromScreen('Play again', {type: 'begin'}), el('p', {}, 'To help the test, tap “Copy test data” on a phone and paste it into the chat.'));
+    foot.replaceChildren();
+  }
+
+  function report() {
+    const loads = record.filter(r => r.event === 'load'), turns = record.filter(r => r.event === 'turn');
+    return ['shared screen test 1', `clip length ${CLIP_SECONDS}`, navigator.userAgent,
+      `turns ${turns.length}, turns that had to wait ${turns.filter(t => t.waited > 0).length}, waits ${turns.map(t => t.waited).join(' ')}`,
+      `loads ${loads.length}, not ready ${loads.filter(l => l.result !== 'ready').map(l => l.id + ' ' + l.result).join('; ') || 'none'}`,
+      ...record.map(r => JSON.stringify(r))].join('\n');
+  }
+}
+
+function qr(text) {
+  const code = qrcode(0, 'M');
+  code.addData(text);
+  code.make();
+  const n = code.getModuleCount();
+  let d = '';
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (code.isDark(y, x)) d += `M${x + 3} ${y + 3}h1v1h-1z`;
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg'), path = document.createElementNS(NS, 'path');
+  svg.setAttribute('viewBox', `0 0 ${n + 6} ${n + 6}`);
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', 'QR code to join');
+  path.setAttribute('d', d);
+  svg.append(path);
+  return svg;
+}
