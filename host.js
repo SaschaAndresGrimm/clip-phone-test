@@ -145,6 +145,7 @@ export async function openHost() {
     if (preload !== p) return;
     const waited = p.readyAt > began;
     log({event: 'turn', waited: waited ? since(began) : 0, readyBefore: waited ? 0 : Math.round((began - p.readyAt) / 1000)});
+    if (!p.clip && !game.failed.length) return finish('empty');
     phase = p.clip ? 'ready' : 'stuck';
     if (!p.clip) log({event: 'stuck', left: game.deck.length, failed: game.failed.length});
     render();
@@ -216,8 +217,7 @@ export async function openHost() {
       kind: phase === 'ready' ? preload.clip.kind : null,
       pick, bets, waiting: phase === 'disagree' ? game.players.map((p, i) => canBet(i)) : [],
       seconds: phase === 'disagree' ? Math.max(0, Math.ceil((deadline - Date.now()) / 1000)) : 0,
-      starGiven, heard, slow, headline: headline(), endNote: phase === 'over' ? endNote() : '', result: phase === 'reveal' ? {said: result.said, title: result.film.title, year: result.film.year, keeper: result.keeper} : null,
-      report: phase === 'over' ? report() : null
+      starGiven, heard, slow, headline: headline(), endNote: phase === 'over' ? endNote() : '', result: phase === 'reveal' ? {said: result.said, title: result.film.title, year: result.film.year, keeper: result.keeper} : null
     };
   }
   function headline() {
@@ -233,12 +233,14 @@ export async function openHost() {
 
   function endNote() {
     if (ended === 'clips') return `The game stopped because no more clips would load${game.solo ? `, not because of misses. You had ${active().misses} of ${MAX_MISSES}` : ''}.`;
+    if (ended === 'empty') return 'Every film has been played.';
     return game.solo ? `That was your third miss, so the game ends here.` : '';
   }
 
   // ---- drawing ----
   function render() {
     room?.broadcast(publicState());
+    if (phase === 'over') sendReport();
     drawStage();
     drawStatus();
     ({lobby, loading, stuck, ready, placing, disagree, reveal: revealed, over})[phase]();
@@ -355,9 +357,14 @@ export async function openHost() {
     foot.replaceChildren();
   }
 
+  // In parts, because the phone link silently drops any message over 16 kB, which a long game's report exceeds.
+  function sendReport() {
+    const parts = report().match(/[^]{1,5000}/g);
+    parts.forEach((text, i) => room.broadcast({type: 'report', first: i === 0, text}));
+  }
   function report() {
     const loads = record.filter(r => r.event === 'load'), turns = record.filter(r => r.event === 'turn');
-    return ['shared screen test 2', `clip length ${CLIP_SECONDS}`, navigator.userAgent,
+    return ['shared screen test 3', `clip length ${CLIP_SECONDS}`, navigator.userAgent,
       `turns ${turns.length}, turns that had to wait ${turns.filter(t => t.waited > 0).length}, waits ${turns.map(t => t.waited).join(' ')}`,
       `loads ${loads.length}, not ready ${loads.filter(l => l.result !== 'ready').map(l => l.id + ' ' + l.result).join('; ') || 'none'}`,
       ...record.map(r => JSON.stringify(r))].join('\n');

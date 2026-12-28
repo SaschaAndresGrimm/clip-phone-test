@@ -11,12 +11,16 @@ export function openPhone(code) {
   document.body.className = 'phone';
   let id = load('phone', null);
   if (!id) save('phone', id = crypto.randomUUID());
-  let state = null, armed = null, bet = null, shown = '', choosing = false, warning;
+  let state = null, armed = null, bet = null, shown = '', choosing = false, warning, phase = '', settled = 0, report = '';
   // Kept across redraws, so nobody loses a half-typed name when another team joins.
   const nameInput = el('input', {maxlength: '14', placeholder: 'New team name', 'aria-label': 'New team name', autocomplete: 'off', value: load('team', '')});
 
   const link = joinRoom(code, id, {
-    onState(s) { state = s; draw(); },
+    onState(s) {
+      if (s.type === 'report') { report = (s.first ? '' : report) + s.text; return; }
+      state = s;
+      draw();
+    },
     onStatus(s) {
       clearTimeout(warning);
       // A short drop mends itself, so only a longer one is worth a message.
@@ -25,6 +29,8 @@ export function openPhone(code) {
       if (s === 'linked') keepAwake();
     }
   });
+  // The second half of a double tap would otherwise press whatever the next screen puts in the same place.
+  main.addEventListener('click', e => { if (performance.now() < settled) { e.preventDefault(); e.stopPropagation(); } }, true);
   note.textContent = 'Connecting…';
   document.addEventListener('visibilitychange', () => { if (!document.hidden) keepAwake(); });
   const send = m => link.send(m);
@@ -43,11 +49,12 @@ export function openPhone(code) {
   function draw() {
     const team = state.members[id];
     const me = state.teams[team];
+    if (state.phase !== phase) { if (phase) settled = performance.now() + 400; phase = state.phase; }
     if (state.phase !== 'ready') disarm();
     if (state.phase !== 'disagree') bet = null;
     document.body.className = 'phone' + (me ? ` c${team}` : '') + (me && state.active === team && state.phase !== 'lobby' && state.phase !== 'over' ? ' on' : '');
     // Skip identical redraws, so typing a name or scrolling is not interrupted.
-    const {seconds, report, ...rest} = state;
+    const {seconds, ...rest} = state;
     const key = JSON.stringify([rest, !!armed, bet, choosing]);
     if (key === shown) return;
     shown = key;
@@ -102,6 +109,7 @@ export function openPhone(code) {
     const b = button('Lock it in', () => send({type: 'lock'}), 'go');
     b.disabled = state.pick === null || !state.heard;
     if (!state.heard) b.textContent = 'Wait for the clip';
+    else if (state.pick !== null) b.textContent = `Lock in: ${gapName(state.teams[state.active].films, state.pick).toLowerCase()}`;
     return b;
   }
 
@@ -133,8 +141,8 @@ export function openPhone(code) {
   }
 
   function copyButton() {
-    const text = state.report;
     const b = button('Copy test data', async () => {
+      const text = report;
       try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; }
       catch (e) { const area = el('textarea', {readonly: '', value: text}); b.replaceWith(area); area.select(); }
     }, 'quiet');
