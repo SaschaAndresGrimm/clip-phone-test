@@ -1,5 +1,5 @@
 // The shared screen. It owns the game; phones only send taps and draw what they are sent.
-import {newGame, resolveTurn, awardStar, nextTurn, ranking, shuffle, TARGET, MAX_MISSES} from './rules.js';
+import {newGame, openGaps, resolveTurn, awardStar, nextTurn, ranking, shuffle, TARGET, MAX_MISSES} from './rules.js';
 import {FILMS} from './films.js';
 import {Clips, CLIP_SECONDS, since} from './clips.js';
 import {openRoom} from './net.js';
@@ -64,7 +64,7 @@ export async function openHost() {
   // Every action, from a phone or from this screen. Anything out of turn is ignored.
   function act(team, m) {
     const mine = game && team === game.active;
-    const slot = Number.isInteger(m.slot) && game && m.slot >= 0 && m.slot <= active().films.length ? m.slot : null;
+    const slot = game && openGaps(active().films).includes(m.slot) ? m.slot : null;
     if (m.type === 'begin' && (phase === 'lobby' || phase === 'over')) begin();
     else if (m.type === 'mode' && phase === 'lobby' && ['mix', 'theme', 'trailer'].includes(m.mode)) { mode = m.mode; render(); }
     else if (m.type === 'skip' && phase === 'loading' && mine) clips.skipCurrent();
@@ -94,7 +94,7 @@ export async function openHost() {
     turnStart();
   }
   function candidates(film) {
-    const kinds = mode === 'mix' ? shuffle(['theme', 'trailer']) : [mode, mode === 'theme' ? 'trailer' : 'theme'];
+    const kinds = mode === 'mix' ? shuffle(['theme', 'trailer']) : [mode];
     return kinds.flatMap(kind => film[kind + 's'].map(([id, start]) => ({film, kind, id, start})));
   }
   // Loads the next clip while the teams are still busy with this one, so an ad costs less waiting.
@@ -209,10 +209,29 @@ export async function openHost() {
   function render() {
     room?.broadcast(publicState());
     drawStage();
-    top.replaceChildren(...(game && phase !== 'lobby' ? game.players.map((p, i) => el('div', {className: `team c${i} ${i === game.active && phase !== 'over' ? 'on' : ''}`},
-      el('b', {}, p.name), el('span', {}, game.solo ? `${count(p.films.length)}, ${p.misses} of ${MAX_MISSES} misses` : `${p.films.length}/${TARGET} `, game.solo ? '' : el('i', {}, stars(p.stars))),
-      !p.films.length || [...teams[i].phones].some(id => online.includes(id)) ? null : el('small', {}, 'phone away'))) : []));
+    drawStatus();
     ({lobby, loading, ready, placing, disagree, reveal: revealed, over})[phase]();
+  }
+  // Always in the same place with the same parts, so nothing jumps when a phone drops out or a turn moves on.
+  function drawStatus() {
+    top.hidden = !game;
+    if (!game) return;
+    const step = {loading: 0, ready: 1, placing: 2, disagree: 3, reveal: 4}[phase];
+    const steps = ['Load', 'Start', 'Place', 'Disagree', 'Reveal'];
+    top.replaceChildren(
+      el('div', {className: 'teams'}, ...game.players.map((p, i) => {
+        const here = [...teams[i].phones].some(id => online.includes(id));
+        return el('div', {className: `team c${i} ${i === game.active && phase !== 'over' ? 'on' : ''}`},
+          el('b', {}, p.name),
+          el('span', {}, game.solo ? `${count(p.films.length)}, ${p.misses} of ${MAX_MISSES} misses` : `${p.films.length}/${TARGET} ${stars(p.stars)}`),
+          el('small', {className: here ? 'here' : ''}, here ? 'phone linked' : 'phone away'));
+      })),
+      el('ol', {className: 'steps', 'aria-label': 'This turn'}, ...steps.map((s, i) => {
+        if (game.solo && i === 3) return null;
+        const li = el('li', {}, s);
+        if (i === step) li.setAttribute('aria-current', 'step');
+        return li;
+      })));
   }
   // Small while an ad or the title may show; large once a trailer's title has faded; away when stopped.
   function drawStage() {
@@ -226,13 +245,14 @@ export async function openHost() {
   }
   function line(films, onpick) {
     const row = el('div', {className: 'line'});
+    const open = openGaps(films);
     for (let i = 0; i <= films.length; i++) {
       const bet = bets.find(b => b.slot === i);
       const owner = phase === 'ready' || phase === 'loading' ? null : i === pick ? game.active : bet ? bet.player : null;
       const b = button(owner === null ? '' : game.players[owner].name, () => onpick?.(i), `slot ${owner === null ? '' : 'c' + owner}`);
       b.setAttribute('aria-label', gapName(films, i));
       b.disabled = !onpick;
-      row.append(b);
+      if (open.includes(i)) row.append(b);
       if (films[i]) row.append(el('div', {className: 'film'}, el('b', {}, String(films[i].year)), films[i].title));
     }
     return row;
@@ -262,7 +282,7 @@ export async function openHost() {
     foot.replaceChildren(line(active().films));
   }
   function ready() {
-    say(`${active().name}, your turn`, el('p', {}, preload.clip.kind === 'theme' ? 'A theme song. Lay your phone face down to start it.' : 'A trailer or scene. Lay your phone face down to start it. The picture follows after a few seconds.'), fromScreen('Start from here', {type: 'start'}));
+    say(`${active().name}, your turn`, el('p', {}, `${preload.clip.kind === 'theme' ? 'A theme song.' : 'A trailer or scene. The picture grows after a few seconds.'} ${game.solo ? 'Tap Start on your phone.' : 'Lay your phone face down to start it.'}`), fromScreen('Start from here', {type: 'start'}));
     foot.replaceChildren(line(active().films));
   }
   function placing() {

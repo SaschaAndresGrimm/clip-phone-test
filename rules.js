@@ -24,6 +24,12 @@ export function fits(films, slot, year) {
   return (slot === 0 || films[slot - 1].year <= year) && (slot === films.length || films[slot].year >= year);
 }
 
+// Gaps a film can go into. Films from the same year sit together, with no gap between them.
+export function openGaps(films) {
+  return Array.from({length: films.length + 1}, (_, i) => i)
+    .filter(i => i === 0 || i === films.length || films[i - 1].year !== films[i].year);
+}
+
 function addFilm(player, film) {
   player.films.push(film);
   player.films.sort((a, b) => a.year - b.year);

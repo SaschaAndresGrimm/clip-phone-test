@@ -1,5 +1,6 @@
 // A team's controller. It draws the state the shared screen sends and returns taps.
 import {joinRoom} from './net.js';
+import {openGaps} from './rules.js';
 import {allowMotion, whenFaceDown} from './flip.js';
 import {el, button, stars, count, gapName, load, save, keepAwake} from './ui.js';
 
@@ -61,7 +62,8 @@ export function openPhone(code) {
         button('Everyone is in: start', () => send({type: 'begin'}), 'go'), button('Change team', () => { choosing = true; draw(); }, 'quiet')];
       case 'loading': return [head, el('h1', {}, mine ? 'You’re next' : `${other} are next`), el('p', {}, 'The clip is loading on the shared screen.'),
         mine && button('Try another clip', () => send({type: 'skip'}), 'quiet'), own];
-      case 'ready': return mine ? [head, el('h1', {}, armed ? 'Now lay it face down' : 'Your turn'),
+      case 'ready': return state.solo ? [head, el('h1', {}, 'Ready to play'), button('Start the clip', () => send({type: 'start'}), 'go'), own]
+        : mine ? [head, el('h1', {}, armed ? 'Now lay it face down' : 'Your turn'),
         el('p', {}, armed ? 'The clip starts on the shared screen. Look up!' : 'Tap Ready, then lay this phone face down to start the clip.'),
         !armed && button('Ready', arm, 'go'), button('Start without turning it over', () => send({type: 'start'}), 'quiet')]
         : [head, el('h1', {}, `${other} start the clip`), el('p', {}, 'Listen along. You can disagree with their answer afterwards.'), own];
@@ -104,8 +106,9 @@ export function openPhone(code) {
 
   function gaps(films, {picked = null, taken = [], mine = null, onpick} = {}) {
     const list = el('div', {className: 'gaps'});
+    const open = openGaps(films);
     for (let i = 0; i <= films.length; i++) {
-      if (onpick || picked === i) {
+      if (open.includes(i) && (onpick || picked === i)) {
         const rivalView = state.phase === 'disagree';
         const b = button(gapName(films, i), () => onpick?.(i), 'gap');
         b.setAttribute('aria-pressed', rivalView ? mine === i : picked === i);

@@ -28,7 +28,7 @@ export class Clips {
         playerVars: {playsinline: 1, controls: 0, disablekb: 1, fs: 0, rel: 0},
         events: {
           onReady: () => { this.yt = yt; resolve(); },
-          onStateChange: e => this.heard.push('state ' + e.data),
+          onStateChange: e => { this.heard.push('state ' + e.data); this.onState?.(e.data); },
           onError: e => this.heard.push('error ' + e.data),
           onAutoplayBlocked: () => this.heard.push('blocked')
         }
@@ -45,8 +45,10 @@ export class Clips {
       this.heard = [];
       this.yt.unMute();
       this.yt.setVolume(100);
+      this.#stopAtFirstFrame();
       this.yt.loadVideoById({videoId: clip.id, startSeconds: clip.start});
       const result = await this.#untilPlaying(clip, job, t0);
+      this.onState = null;
       if (job !== this.job) return null;
       this.log({event: 'load', film: clip.film.title, kind: clip.kind, id: clip.id, result, seconds: since(t0)});
       this.yt.pauseVideo();
@@ -55,13 +57,27 @@ export class Clips {
     return null;
   }
 
+  // After any ad, YouTube reports the clip as buffering (3) and then playing (1). Muting at the first
+  // and pausing at the second keeps a snippet of the song from being heard. Ads are left alone.
+  #stopAtFirstFrame() {
+    let loaded = false, caught = false;
+    this.caught = false;
+    this.onState = state => {
+      const known = this.yt.getDuration() > 0;
+      if (state === -1) { loaded = known; if (caught) this.yt.unMute(); caught = false; }
+      else if (state === 3 && loaded) { caught = true; this.yt.mute(); }
+      else if (state === 1 && caught) { this.yt.pauseVideo(); this.caught = true; }
+    };
+  }
+
   async #untilPlaying(clip, job, t0) {
     while (performance.now() - t0 < LOAD_LIMIT_MS) {
       if (job !== this.job) return 'replaced';
       if (this.skip) return 'skipped';
       const error = this.heard.find(h => h.startsWith('error'));
       if (error) return error;
-      // The state must have changed since loading, or it could still describe the previous clip.
+      if (this.caught) return 'ready';
+      // Fallback. The state must have changed since loading, or it could still describe the previous clip.
       if (this.heard.includes('state 1') && this.yt.getPlayerState() === 1 && this.yt.getCurrentTime() > clip.start + 0.2) return 'ready';
       await wait(100);
     }
@@ -77,6 +93,7 @@ export class Clips {
     const from = this.yt.getCurrentTime();
     this.stopped = false;
     this.heard = [];
+    this.yt.unMute();
     this.yt.playVideo();
     let started = false, slow = false, pictured = false, result = 'finished';
     for (;;) {

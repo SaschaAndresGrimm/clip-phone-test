@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {newGame, fits, resolveTurn, awardStar, nextTurn, ranking, TARGET, MAX_STARS} from './rules.js';
+import {newGame, fits, openGaps, resolveTurn, awardStar, nextTurn, ranking, TARGET, MAX_STARS} from './rules.js';
 import {FILMS} from './films.js';
 
 const film = year => ({title: String(year), year});
@@ -14,6 +14,12 @@ test('a film fits only between its neighbours, and same years fit either way', (
   assert.deepEqual([0, 1, 2, 3].map(s => fits(line, s, 1985)), [false, false, true, false]);
   assert.deepEqual([0, 1, 2, 3].map(s => fits(line, s, 1980)), [false, true, true, false]);
   assert.deepEqual([0, 1, 2, 3].map(s => fits(line, s, 1960)), [true, false, false, false]);
+});
+test('films from the same year have no gap between them, and every year still has a right gap', () => {
+  const line = [1980, 1994, 1994, 2001, 2001].map(film);
+  assert.deepEqual(openGaps(line), [0, 1, 3, 5]);
+  assert.deepEqual(openGaps([film(1980)]), [0, 1]);
+  for (let year = 1975; year < 2005; year++) assert.ok(openGaps(line).some(g => fits(line, g, year)), String(year));
 });
 test('a correct player keeps the film and challengers lose their star', () => {
   const g = game([1970, 1990]);

@@ -19,9 +19,12 @@ input{min-width:0;width:100%;padding:8px 14px;background:var(--card);color:var(-
 
 /* shared screen */
 .host #root{display:grid;grid-template:auto minmax(0,1fr) auto/minmax(0,1fr);height:100dvh;padding:clamp(12px,2vw,32px);gap:clamp(10px,1.6vw,24px)}
-.host header{display:flex;flex-wrap:wrap;gap:8px 12px}
+.host header{display:flex;justify-content:space-between;align-items:flex-start;gap:8px 24px}
+.teams{display:flex;flex-wrap:wrap;gap:8px 12px}
+.steps{display:flex;gap:4px;margin:0;padding:0;list-style:none;font-size:clamp(14px,1.2vw,20px)}
+.steps li{padding:8px 12px;border-radius:8px}.steps [aria-current]{background:var(--card);color:var(--ink);font-weight:700}
 .team{display:flex;align-items:baseline;gap:10px;padding:8px 16px;border-radius:10px;border:2px solid var(--c);font-size:clamp(15px,1.3vw,22px)}
-.team.on{background:var(--c);color:var(--ink)}.team i{font-style:normal}.team small{font-size:.8em}
+.team.on{background:var(--c);color:var(--ink)}.team i{font-style:normal}.team small{font-size:.8em;width:7.6em}.team small::before{content:'';display:inline-block;width:.7em;height:.7em;margin-right:.4em;border:2px solid currentColor;border-radius:50%}.team small.here::before{background:currentColor}
 #center,#stage{grid-area:2/1}
 #center{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;overflow:auto}
 .host h1{font-size:clamp(28px,4.4vw,72px)}.host #center p{font-size:clamp(17px,1.7vw,28px);max-width:40em}
@@ -51,6 +54,7 @@ footer .quiet{display:block;margin:12px auto 0}
 .code svg{width:min(44vh,34vw);display:block}.code b{font-size:clamp(34px,5vw,76px);line-height:1;letter-spacing:.08em}.code span{font-size:15px;margin-top:8px}
 .lobbyteams{display:flex;flex-wrap:wrap;gap:10px;min-height:52px}
 @media (max-width:700px){
+  .host header{flex-direction:column}.steps li{padding:4px 7px}
   .lobby{grid-template-columns:1fr;gap:18px}.code svg{width:min(60vw,34vh)}.host #root{height:auto;min-height:100dvh}
   .line{overflow-x:auto;justify-content:flex-start}.line .film{flex:0 0 92px}.slot{flex:0 0 44px}
   .staged footer{padding-right:0}.staged #root{padding-bottom:228px}#stage.big{height:auto;aspect-ratio:16/9;min-height:200px;align-self:center}
