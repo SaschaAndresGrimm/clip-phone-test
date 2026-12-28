@@ -13,6 +13,8 @@ export const count = n => (n === 1 ? '1 film' : `${n} films`);
 export const gapName = (films, i) =>
   i === 0 ? `Before ${films[0].year}` : i === films.length ? `After ${films[i - 1].year}` : `Between ${films[i - 1].year} and ${films[i].year}`;
 
+export const missList = missed => el('ul', {className: 'misses'}, ...missed.map(m => el('li', {}, `${m.title}, ${m.year}. You said: ${m.said.toLowerCase()}.`)));
+
 export function load(key, fallback) {
   try { return JSON.parse(localStorage.getItem('film-timeline-' + key)) ?? fallback; } catch (e) { return fallback; }
 }

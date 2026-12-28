@@ -4,11 +4,12 @@ import {FILMS} from './films.js';
 import {Clips, CLIP_SECONDS, since} from './clips.js';
 import {LocalClips, readFiles} from './local.js';
 import {openRoom} from './net.js';
-import {el, button, stars, count, gapName, keepAwake} from './ui.js';
+import {el, button, stars, count, gapName, missList, keepAwake} from './ui.js';
 import qrcode from './vendor/qrcode.mjs';
 
 const DISAGREE_SECONDS = 25;
 const MIN_OWN_FILMS = 8;
+const GIVE_UP_AFTER = 4;
 export const MAX_TEAMS = 4;
 
 export async function openHost() {
@@ -24,7 +25,7 @@ export async function openHost() {
   const youtube = new Clips('player', log), local = new LocalClips(log);
   let clips = youtube;
   // Opened during the first tap, so the browser allows sound later.
-  const playerOpen = youtube.open(FILMS[0].themes[0][0]);
+  const playerOpen = youtube.open(FILMS.find(f => f.themes.length).themes[0][0]);
 
   let own = {films: [], skipped: []};
   const picker = el('input', {type: 'file', accept: 'audio/*', multiple: '', className: 'picker', 'aria-label': 'Choose music files'});
@@ -34,8 +35,8 @@ export async function openHost() {
 
   const teams = [];           // {name, phones: Set}
   let online = [];
-  let mode = 'mix', phase = 'lobby', game = null, preload = null, current = null, played = null, room;
-  let pick = null, bets = [], passed = new Set(), result = null, playing = false, picture = false, slow = false, deadline = 0, timer = null, starGiven = false;
+  let mode = 'theme', phase = 'lobby', game = null, preload = null, current = null, played = null, room;
+  let pick = null, bets = [], passed = new Set(), result = null, ended = '', heard = false, playing = false, picture = false, slow = false, deadline = 0, timer = null, starGiven = false;
 
   try {
     room = await openRoom({onMessage, onPhones: ids => { online = ids; if (game) log({event: 'phones', count: ids.length}); render(); }});
@@ -77,9 +78,11 @@ export async function openHost() {
     if (m.type === 'begin' && (phase === 'lobby' || phase === 'over')) begin();
     else if (m.type === 'mode' && phase === 'lobby' && ['mix', 'theme', 'trailer', 'files'].includes(m.mode)) { mode = m.mode; render(); }
     else if (m.type === 'skip' && phase === 'loading' && mine) clips.skipCurrent();
+    else if (m.type === 'skip' && phase === 'placing' && !heard && mine) clips.stop(); // Costs nothing: startClip moves on to another film.
+    else if (m.type === 'retry' && phase === 'stuck') { game.deck.push(...game.failed.splice(0)); preloadNext(); turnStart(); }
     else if (m.type === 'start' && phase === 'ready' && mine) startClip(m.how === 'face down' ? 'face down' : 'tap');
     else if (m.type === 'pick' && phase === 'placing' && mine && slot !== null) { pick = slot; render(); }
-    else if (m.type === 'lock' && phase === 'placing' && mine && pick !== null) lock();
+    else if (m.type === 'lock' && phase === 'placing' && mine && heard && pick !== null) lock();
     else if (m.type === 'bet' && phase === 'disagree' && canBet(team) && slot !== null && slot !== pick && !bets.some(b => b.slot === slot)) { bets.push({player: team, slot}); settle(); }
     else if (m.type === 'pass' && phase === 'disagree' && canBet(team)) { passed.add(team); settle(); }
     else if (m.type === 'star' && phase === 'reveal' && mine && !starGiven && !game.solo) { starGiven = true; awardStar(game); render(); }
@@ -96,7 +99,8 @@ export async function openHost() {
     phase = 'loading';
     record.length = 0;
     turn = 1;
-    game = newGame(teams.map(t => t.name), filmsFor(mode));
+    game = {...newGame(teams.map(t => t.name), filmsFor(mode)), failed: []};
+    game.players.forEach(p => { p.missed = []; });
     log({event: 'game', teams: teams.length, phones: online.length, mode, screen: `${innerWidth}x${innerHeight}`});
     render();
     if (clips === youtube) await playerOpen;
@@ -105,7 +109,7 @@ export async function openHost() {
   }
   function filmsFor(m) {
     if (m === 'files') return own.films;
-    return m === 'mix' ? FILMS : FILMS.filter(f => f[m + 's'].length);
+    return FILMS.filter(f => m === 'mix' ? f.themes.length + f.trailers.length : f[m + 's'].length);
   }
   function candidates(film) {
     if (film.file) return [{film, kind: 'theme', id: 'own file', file: film.file}];
@@ -116,10 +120,13 @@ export async function openHost() {
   function preloadNext() {
     const p = preload = {clip: null, done: false, readyAt: 0};
     p.promise = (async () => {
-      while (game.deck.length && preload === p) {
-        const clip = await clips.prepare(candidates(game.deck.shift()));
+      // Several refusals in a row point to a problem with the player or the network, so the films are kept for a retry.
+      for (let tries = 0; tries < GIVE_UP_AFTER && game.deck.length && preload === p; tries++) {
+        const film = game.deck.shift();
+        const clip = await clips.prepare(candidates(film));
         if (preload !== p) return;
         if (clip) { p.clip = clip; break; }
+        game.failed.push(film);
       }
       p.done = true;
       p.readyAt = performance.now();
@@ -127,7 +134,7 @@ export async function openHost() {
     })();
   }
   async function turnStart() {
-    pick = null; bets = []; passed = new Set(); result = null; picture = slow = starGiven = false;
+    pick = null; bets = []; passed = new Set(); result = null; picture = slow = heard = starGiven = false;
     phase = 'loading';
     render();
     // After a quick lock and reveal, the last clip may still be stopping. Its successor starts loading only then.
@@ -138,8 +145,8 @@ export async function openHost() {
     if (preload !== p) return;
     const waited = p.readyAt > began;
     log({event: 'turn', waited: waited ? since(began) : 0, readyBefore: waited ? 0 : Math.round((began - p.readyAt) / 1000)});
-    if (!p.clip) return finish();
-    phase = 'ready';
+    phase = p.clip ? 'ready' : 'stuck';
+    if (!p.clip) log({event: 'stuck', left: game.deck.length, failed: game.failed.length});
     render();
   }
   async function startClip(how) {
@@ -149,7 +156,7 @@ export async function openHost() {
     playing = true;
     render();
     played = clips.play(clip, {
-      onStart() { slow = false; render(); },
+      onStart() { heard = true; slow = false; render(); },
       onSlow() { slow = true; render(); },
       onPicture() { picture = true; render(); }
     }).then(started => {
@@ -176,22 +183,25 @@ export async function openHost() {
   function reveal() {
     if (phase !== 'disagree') return;
     clearInterval(timer);
+    const said = gapName(active().films, pick);
     const keeper = resolveTurn(game, result.film, pick, bets);
-    result = {...result, keeper};
-    log({event: 'reveal', film: result.film.title, right: keeper === game.active, bets: bets.length});
+    result = {...result, keeper, said};
+    if (keeper !== game.active) active().missed.push({title: result.film.title, year: result.film.year, said});
+    log({event: 'reveal', film: result.film.title, right: keeper === game.active, said, misses: active().misses, bets: bets.length});
     phase = 'reveal';
     render();
   }
   function advance() {
-    if (game.over) return finish();
+    if (game.over) return finish(game.solo ? 'misses' : 'target');
     nextTurn(game);
     turn++;
     turnStart();
   }
-  function finish() {
+  function finish(why) {
+    ended = why;
     preload = null;
     clips.close();
-    log({event: 'finished', films: game.players.map(p => p.films.length)});
+    log({event: 'finished', why, films: game.players.map(p => p.films.length)});
     phase = 'over';
     render();
   }
@@ -200,17 +210,18 @@ export async function openHost() {
   function publicState() {
     return {
       phase, mode, canStart: canStart(), target: TARGET, maxMisses: MAX_MISSES,
-      teams: teams.map((t, i) => ({name: t.name, phones: [...t.phones].filter(p => online.includes(p)), ...(game?.players[i] ? {stars: game.players[i].stars, misses: game.players[i].misses, films: game.players[i].films} : {})})),
+      teams: teams.map((t, i) => ({name: t.name, phones: [...t.phones].filter(p => online.includes(p)), ...(game?.players[i] ? {stars: game.players[i].stars, misses: game.players[i].misses, missed: game.players[i].missed, films: game.players[i].films} : {})})),
       members: Object.fromEntries(teams.flatMap((t, i) => [...t.phones].map(p => [p, i]))),
       active: game?.active ?? null, solo: game?.solo ?? false, over: game?.over ?? false,
       kind: phase === 'ready' ? preload.clip.kind : null,
       pick, bets, waiting: phase === 'disagree' ? game.players.map((p, i) => canBet(i)) : [],
       seconds: phase === 'disagree' ? Math.max(0, Math.ceil((deadline - Date.now()) / 1000)) : 0,
-      starGiven, headline: headline(), result: phase === 'reveal' ? {title: result.film.title, year: result.film.year, keeper: result.keeper} : null,
+      starGiven, heard, slow, headline: headline(), endNote: phase === 'over' ? endNote() : '', result: phase === 'reveal' ? {said: result.said, title: result.film.title, year: result.film.year, keeper: result.keeper} : null,
       report: phase === 'over' ? report() : null
     };
   }
   function headline() {
+    if (phase === 'reveal' && game.solo) return result.keeper === null ? `Miss ${active().misses} of ${MAX_MISSES}. You said: ${result.said.toLowerCase()}.` : 'Right, you keep it';
     if (phase === 'reveal') return result.keeper === null ? 'Nobody keeps it' : result.keeper === game.active ? `${active().name} keep it` : `${game.players[result.keeper].name} take it`;
     if (phase === 'over') {
       const [a, b] = ranking(game);
@@ -220,18 +231,23 @@ export async function openHost() {
     return '';
   }
 
+  function endNote() {
+    if (ended === 'clips') return `The game stopped because no more clips would load${game.solo ? `, not because of misses. You had ${active().misses} of ${MAX_MISSES}` : ''}.`;
+    return game.solo ? `That was your third miss, so the game ends here.` : '';
+  }
+
   // ---- drawing ----
   function render() {
     room?.broadcast(publicState());
     drawStage();
     drawStatus();
-    ({lobby, loading, ready, placing, disagree, reveal: revealed, over})[phase]();
+    ({lobby, loading, stuck, ready, placing, disagree, reveal: revealed, over})[phase]();
   }
   // Always in the same place with the same parts, so nothing jumps when a phone drops out or a turn moves on.
   function drawStatus() {
     top.hidden = !game;
     if (!game) return;
-    const step = {loading: 0, ready: 1, placing: 2, disagree: 3, reveal: 4}[phase];
+    const step = {loading: 0, stuck: 0, ready: 1, placing: 2, disagree: 3, reveal: 4}[phase];
     const steps = ['Load', 'Start', 'Place', 'Disagree', 'Reveal'];
     top.replaceChildren(
       el('div', {className: 'teams'}, ...game.players.map((p, i) => {
@@ -282,12 +298,12 @@ export async function openHost() {
     if (!teams.length) list.append(el('p', {}, 'No teams yet.'));
     const go = button('Start the game', () => act(0, {type: 'begin'}), 'go');
     go.disabled = !canStart();
-    const modes = el('div', {className: 'choice', role: 'group', 'aria-label': 'Clips'}, ...[['mix', 'Mix'], ['theme', 'Themes'], ['trailer', 'Trailers'], ['files', 'My music files']].map(([id, label]) => {
+    const modes = el('div', {className: 'choice', role: 'group', 'aria-label': 'Clips'}, ...[['theme', 'Themes'], ['mix', 'Mix'], ['trailer', 'Trailers'], ['files', 'My music files']].map(([id, label]) => {
       const b = button(label, () => act(0, {type: 'mode', mode: id}));
       b.setAttribute('aria-pressed', mode === id);
       return b;
     }));
-    const right = el('div', {}, el('h1', {}, 'Scan to join'), el('p', {}, `Every team needs at least one phone. Up to ${MAX_TEAMS} teams.`), list, el('h2', {}, 'Clips'), modes, mode === 'files' ? ownFiles() : '', go);
+    const right = el('div', {}, el('h1', {}, 'Scan to join'), el('p', {}, `Every team needs at least one phone. Up to ${MAX_TEAMS} teams.`), list, el('h2', {}, 'Clips'), modes, mode === 'files' ? ownFiles() : el('p', {className: 'own'}, mode === 'theme' ? 'YouTube shows the name of the tune, not the film.' : 'YouTube shows the film’s title for a moment when a trailer starts.'), go);
     if (old) old.lastChild.replaceWith(right);
     else center.replaceChildren(el('div', {className: 'lobby'}, el('div', {className: 'code'}, qr(url), el('b', {}, room.code), el('span', {}, url.replace(/^https?:\/\//, '').replace(/\?.*/, ''))), right));
     foot.replaceChildren();
@@ -302,18 +318,24 @@ export async function openHost() {
     say(`${active().name}, you’re next`, clips === youtube && el('p', {}, 'The next clip is loading in the corner. If an ad has a Skip button, use it.'), clips === youtube && fromScreen('Try another clip', {type: 'skip'}));
     foot.replaceChildren(line(active().films));
   }
+  function stuck() {
+    say('Clips are not loading', el('p', {}, 'YouTube refused several clips in a row. Check the internet connection, then try again. Nobody loses anything.'),
+      game.deck.length + game.failed.length > 0 && button('Try again', () => act(game.active, {type: 'retry'}), 'go'), button('End the game', () => finish('clips'), 'quiet'));
+    foot.replaceChildren(line(active().films));
+  }
   function ready() {
     say(`${active().name}, your turn`, el('p', {}, `${preload.clip.kind === 'theme' ? 'A theme song.' : 'A trailer or scene. The picture grows after a few seconds.'} ${game.solo ? 'Tap Start on your phone.' : 'Lay your phone face down to start it.'}`), fromScreen('Start from here', {type: 'start'}));
     foot.replaceChildren(line(active().films));
   }
   function placing() {
-    const text = slow ? 'The clip has not started. Click the small video once.' : pick === null ? 'Say the title aloud if you know it, then choose a gap on your phone.' : `${gapName(active().films, pick)}. Lock it in on your phone.`;
+    const text = slow ? 'The clip has not started. If an ad is showing, let it finish or skip it. You can also skip this clip without a miss.'
+      : !heard ? 'The clip is starting.' : pick === null ? 'Say the title aloud if you know it, then choose a gap on your phone.' : `${gapName(active().films, pick)}. Lock it in on your phone.`;
     // Keep the moving bars in place, so picking a gap does not restart them.
     if (!center.querySelector('.now')) center.replaceChildren(el('div', {className: 'now'}, bars(), el('h1', {}, ''), el('p', {}, '')));
     center.querySelector('.bars').classList.toggle('still', !playing);
     center.querySelector('h1').textContent = playing ? `${active().name}, when did it come out?` : `${active().name}, place the film`;
     center.querySelector('p').textContent = text;
-    foot.replaceChildren(line(active().films, i => act(game.active, {type: 'pick', slot: i})), pick === null ? '' : fromScreen('Lock it in', {type: 'lock'}));
+    foot.replaceChildren(line(active().films, i => act(game.active, {type: 'pick', slot: i})), slow ? fromScreen('Skip this clip', {type: 'skip'}) : pick === null || !heard ? '' : fromScreen('Lock it in', {type: 'lock'}));
   }
   function disagree() {
     const names = game.players.filter((p, i) => canBet(i)).map(p => p.name).join(', ');
@@ -328,14 +350,14 @@ export async function openHost() {
   }
   const line2 = films => el('div', {className: 'line'}, ...films.map(f => el('div', {className: 'film ' + (f === result?.film ? 'new' : '')}, el('b', {}, String(f.year)), f.title)));
   function over() {
-    say(headline(), ...ranking(game).map(p => el('div', {className: 'final'}, el('h2', {}, `${p.name}, ${count(p.films.length)}`), line2(p.films))),
+    say(headline(), endNote() && el('p', {}, endNote()), game.solo && missList(active().missed), ...ranking(game).map(p => el('div', {className: 'final'}, el('h2', {}, `${p.name}, ${count(p.films.length)}`), line2(p.films))),
       fromScreen('Play again', {type: 'begin'}), el('p', {}, 'To help the test, tap “Copy test data” on a phone and paste it into the chat.'));
     foot.replaceChildren();
   }
 
   function report() {
     const loads = record.filter(r => r.event === 'load'), turns = record.filter(r => r.event === 'turn');
-    return ['shared screen test 1', `clip length ${CLIP_SECONDS}`, navigator.userAgent,
+    return ['shared screen test 2', `clip length ${CLIP_SECONDS}`, navigator.userAgent,
       `turns ${turns.length}, turns that had to wait ${turns.filter(t => t.waited > 0).length}, waits ${turns.map(t => t.waited).join(' ')}`,
       `loads ${loads.length}, not ready ${loads.filter(l => l.result !== 'ready').map(l => l.id + ' ' + l.result).join('; ') || 'none'}`,
       ...record.map(r => JSON.stringify(r))].join('\n');

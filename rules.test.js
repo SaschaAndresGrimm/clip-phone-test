@@ -66,8 +66,9 @@ test('music files are matched by name', () => {
   const {films, skipped} = readFiles([{name: 'Jaws.mp3'}, {name: 'jaws (1975).mp3'}, {name: 'x.mp3'}], FILMS);
   assert.deepEqual([films.length, skipped.length], [1, 2]);
 });
-test('every film has a year and a clip, and a new game deals one film each', () => {
-  for (const f of FILMS) assert.ok(f.year > 1900 && f.trailers.length + f.themes.length > 0, f.title);
+test('films have a year, enough have clips, and a new game deals one film each', () => {
+  for (const f of FILMS) assert.ok(f.year > 1900, f.title);
+  for (const kind of ['themes', 'trailers']) assert.ok(FILMS.filter(f => f[kind].length).length >= 20, kind);
   const g = newGame(['A', 'B', 'C', 'D'], FILMS);
   assert.equal(g.deck.length, FILMS.length - 4);
   assert.equal(new Set([...g.deck, ...g.players.flatMap(p => p.films)]).size, FILMS.length);

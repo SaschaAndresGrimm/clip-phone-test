@@ -77,3 +77,4 @@ footer .quiet{display:block;margin:12px auto 0}
 details{margin-top:18px}summary{min-height:44px;padding:10px 0;cursor:pointer}
 #note:empty{display:none}#note{position:sticky;top:0;z-index:2;padding:12px 18px;background:var(--ink);color:#fff;text-align:center}
 @media (prefers-reduced-motion:reduce){.bars i{animation:none;transform:scaleY(.4)}}
+.misses{margin:0;padding-left:1.2em;text-align:left}
