@@ -10,11 +10,13 @@ export const loadFace = year => document.fonts.load(`40px ${FACES[decadeOf(year)
 // The plaster numerals of the guessing screens exist for 1930 to 2029.
 export function plaster(year) {
   const box = document.createElement('div');
-  box.className = 'plaster typed';
-  box.append(Object.assign(document.createElement('span'), {textContent: String(year).slice(0, -2)}), String(year).slice(-2));
-  if (year < 1930 || year > 2029) return box;
-  const pic = Object.assign(new Image(), {src: `img/year/${year}.webp`, alt: String(year), draggable: false, className: 'plaster'});
-  pic.onerror = () => { box.style.cssText = pic.style.cssText; pic.replaceWith(box); };
-  return pic;
+  const typed = () => {
+    box.className = 'plaster typed';
+    box.replaceChildren(Object.assign(document.createElement('span'), {textContent: String(year).slice(0, -2)}), String(year).slice(-2));
+  };
+  box.className = 'plaster';
+  if (year < 1930 || year > 2029) typed();
+  else box.append(Object.assign(new Image(), {src: `img/year/${year}.webp`, alt: String(year), draggable: false, onerror: typed}));
+  return box;
 }
 export const titleClass = f => `f${decadeOf(f.year)}${f.title.length > 15 ? ' long' : ''}`;
