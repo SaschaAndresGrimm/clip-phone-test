@@ -8,15 +8,15 @@ export const setName = year => (hasPicture(year) ? String(year) : `${decadeOf(ye
 export const loadFace = year => document.fonts.load(`40px ${FACES[decadeOf(year)]}`).catch(() => {});
 
 // The plaster numerals of the guessing screens exist for 1930 to 2029.
-export function plaster(year) {
+function numerals(year, folder, typed) {
   const box = document.createElement('div');
-  const typed = () => {
-    box.className = 'plaster typed';
-    box.replaceChildren(Object.assign(document.createElement('span'), {textContent: String(year).slice(0, -2)}), String(year).slice(-2));
-  };
+  const fallback = () => { box.classList.add('typed'); box.replaceChildren(...typed); };
   box.className = 'plaster';
-  if (year < 1930 || year > 2029) typed();
-  else box.append(Object.assign(new Image(), {src: `img/year/${year}.webp`, alt: String(year), draggable: false, onerror: typed}));
+  if (year < 1930 || year > 2029) fallback();
+  else box.append(Object.assign(new Image(), {src: `img/${folder}/${year}.webp`, alt: String(year), draggable: false, onerror: fallback}));
   return box;
 }
+// Stacked for the shared screen, in one line for the phones.
+export const plaster = year => numerals(year, 'year', [Object.assign(document.createElement('span'), {textContent: String(year).slice(0, -2)}), String(year).slice(-2)]);
+export const plasterLine = year => numerals(year, 'line', [String(year)]);
 export const titleClass = f => `f${decadeOf(f.year)}${f.title.length > 15 ? ' long' : ''}`;

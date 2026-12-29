@@ -26,3 +26,19 @@ export function save(key, value) {
   try { localStorage.setItem('film-timeline-' + key, JSON.stringify(value)); } catch (e) { /* private mode */ }
 }
 export function keepAwake() { navigator.wakeLock?.request('screen').catch(() => {}); }
+
+// A clapperboard. Its sticks stand open until the clip starts; `board` holds the words.
+export function slate(board) {
+  const stick = name => Object.assign(new Image(), {src: `img/stick-${name}.webp`, alt: '', draggable: false, className: name});
+  board.classList.add('board');
+  return el('div', {className: 'slate'}, el('div', {className: 'sticks', 'aria-hidden': 'true'}, stick('top'), stick('low')), board);
+}
+// The sweeping countdown circle of a film leader.
+export const leader = text => el('div', {className: 'leader'}, el('i'), el('b', {}, text ?? ''));
+export function copyButton(text) {
+  const b = button('Copy test data', async () => {
+    try { await navigator.clipboard.writeText(text()); b.textContent = 'Copied'; }
+    catch (e) { const area = el('textarea', {readonly: '', value: text()}); b.replaceWith(area); area.select(); }
+  }, 'quiet');
+  return b;
+}

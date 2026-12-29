@@ -4,7 +4,7 @@ import {FILMS} from './films.js';
 import {Clips, CLIP_SECONDS, since} from './clips.js';
 import {LocalClips, readFiles} from './local.js';
 import {openRoom} from './net.js';
-import {el, button, stars, count, gapName, middleGap, missList, keepAwake} from './ui.js';
+import {el, button, stars, count, gapName, middleGap, missList, slate, leader, copyButton, keepAwake} from './ui.js';
 import {studio} from './studio.js';
 import {filmSet} from './filmset.js';
 import {titleClass} from './decades.js';
@@ -18,10 +18,11 @@ export const MAX_TEAMS = 4;
 export async function openHost() {
   const root = document.getElementById('root');
   document.body.className = 'host';
-  const room3d = studio(), set = filmSet(false);
-  const top = el('header'), center = el('section', {id: 'center'}), stage = el('div', {id: 'stage', className: 'away'}, el('div', {id: 'player'}));
-  root.replaceChildren(room3d.el, set.el, top, center, stage);
+  const room3d = studio(i => act(game?.active ?? 0, {type: 'pick', slot: i})), set = filmSet(innerWidth < 700);
+  const top = el('header'), center = el('section', {id: 'center'}), clapper = slate(center), stage = el('div', {id: 'stage', className: 'away'}, el('div', {id: 'player'}));
+  root.replaceChildren(room3d.el, set.el, top, clapper, stage);
   center.append(el('h1', {}, 'Opening a game…'));
+  new ResizeObserver(() => { if (!document.body.classList.contains('in-reveal')) room3d.clear(clapper.offsetTop + clapper.offsetHeight); }).observe(clapper);
 
   const record = [];
   let turn = 0;
@@ -71,7 +72,7 @@ export async function openHost() {
     }
     teams.forEach(x => x.phones.delete(phone));
     t.phones.add(phone);
-    if (phase === 'lobby') for (let i = teams.length - 1; i >= 0; i--) if (!teams[i].phones.size) teams.splice(i, 1);
+    if (phase === 'lobby') for (let i = teams.length - 1; i >= 0; i--) if (!teams[i].phones.size && !teams[i].here) teams.splice(i, 1);
     render();
   }
 
@@ -250,6 +251,7 @@ export async function openHost() {
     drawStage();
     drawStatus();
     if (phase !== 'reveal' && unveiled) { unveiled = 0; set.stop(); room3d.relight(); }
+    clapper.classList.toggle('shut', phase === 'placing' || phase === 'disagree');
     document.body.className = `host in-${phase}${stage.className === 'big' ? ' watching' : ''}`;
     ({lobby, loading, stuck, ready, placing, disagree, reveal: revealed, over})[phase]();
   }
@@ -261,12 +263,12 @@ export async function openHost() {
     const steps = ['Load', 'Start', 'Place', 'Disagree', 'Reveal'];
     top.replaceChildren(
       el('div', {className: 'teams'}, ...game.players.map((p, i) => {
-        const here = [...teams[i].phones].some(id => online.includes(id));
+        const here = teams[i].here || [...teams[i].phones].some(id => online.includes(id));
         return el('div', {className: `team ${i === game.active && phase !== 'over' ? 'on' : ''}`},
           el('b', {}, p.name),
           el('span', {}, game.solo ? `${count(p.films.length)}, ${p.misses}/${MAX_MISSES} misses` : `${p.films.length}/${TARGET}`),
           !game.solo && el('span', {className: 'stars', 'aria-label': `${p.stars} stars`}, stars(p.stars)),
-          el('small', {className: here ? 'here' : ''}, here ? 'phone linked' : 'phone away'));
+          el('small', {className: here ? 'here' : ''}, teams[i].here ? 'this screen' : here ? 'phone linked' : 'phone away'));
       })),
       el('ol', {className: 'steps', 'aria-label': 'This turn'}, ...steps.map((s, i) => {
         if (game.solo && i === 3) return null;
@@ -288,8 +290,8 @@ export async function openHost() {
   function lobby() {
     const url = `${location.origin}${location.pathname}?room=${room.code}`;
     const old = center.querySelector('.lobby');
-    const list = el('div', {className: 'lobbyteams'}, ...teams.map(t => el('div', {}, el('b', {}, t.name), el('span', {}, t.phones.size === 1 ? '1 phone' : `${t.phones.size} phones`))));
-    if (!teams.length) list.append(el('p', {}, 'No teams yet.'));
+    const list = el('div', {className: 'lobbyteams'}, ...teams.map(t => el('div', {}, el('b', {}, t.name), el('span', {}, t.here ? 'on this screen' : t.phones.size === 1 ? '1 phone' : `${t.phones.size} phones`))));
+    if (!teams.length) list.append(el('p', {}, 'No teams yet. No second device? '), button('Play alone on this screen', () => { teams.push({name: 'Solo', phones: new Set(), here: true}); render(); }, 'quiet'));
     const go = button('Start the game', () => act(0, {type: 'begin'}), 'go');
     go.disabled = !canStart();
     const modes = el('div', {className: 'choice', role: 'group', 'aria-label': 'Clips'}, ...[['theme', 'Themes'], ['mix', 'Mix'], ['trailer', 'Trailers'], ['files', 'My music files']].map(([id, label]) => {
@@ -308,7 +310,7 @@ export async function openHost() {
     return el('div', {className: 'own'}, button('Choose files', () => picker.click(), 'quiet'), el('p', {}, status));
   }
   function loading() {
-    say(`${active().name}, you’re next`, el('p', {}, clips === youtube ? 'The next clip is loading in the corner. If an ad has a Skip button, use it.' : 'The next song is loading.'), clips === youtube && fromScreen('Try another clip', {type: 'skip'}));
+    say(`${active().name}, you’re next`, el('p', {}, clips === youtube ? 'The next clip is loading in the corner. If an ad has a Skip button, use it.' : 'The next song is loading.'), leader(), clips === youtube && fromScreen('Try another clip', {type: 'skip'}));
     showLine();
   }
   function stuck() {
@@ -317,19 +319,19 @@ export async function openHost() {
     showLine();
   }
   function ready() {
-    say(`${active().name}, your turn`, el('p', {}, `${preload.clip.kind === 'theme' ? 'A theme song.' : 'A trailer or scene. The picture grows after a few seconds.'} ${game.solo ? 'Tap Start on your phone.' : 'Lay your phone face down to start it.'}`), fromScreen('Start from here', {type: 'start'}));
+    say(`${active().name}, your turn`, el('p', {}, `${preload.clip.kind === 'theme' ? 'A theme song.' : 'A trailer or scene. The picture grows after a few seconds.'} ${teams[game.active].here ? 'Start it here.' : game.solo ? 'Tap Start on your phone.' : 'Lay your phone face down to start it.'}`), teams[game.active].here ? button('Start the clip', () => act(game.active, {type: 'start'}), 'go') : fromScreen('Start from here', {type: 'start'}));
     showLine();
   }
   function placing() {
     const text = slow ? 'The clip has not started. If an ad is showing, let it finish or skip it. You can also skip this clip without a miss.'
-      : !heard ? 'The clip is starting.' : `${gapName(active().films, pick)}? Move the sheet and hold it on your phone to lock it in.`;
-    say(`${active().name}, when did this film come out?`, el('p', {}, text), slow && fromScreen('Skip this clip', {type: 'skip'}));
+      : !heard ? 'The clip is starting.' : `${gapName(active().films, pick)}? ${teams[game.active].here ? 'Tap a gap to move the sheet, then lock it in.' : 'Move the sheet and hold it on your phone to lock it in.'}`;
+    say(`${active().name}: which year?`, el('p', {}, text), slow ? fromScreen('Skip this clip', {type: 'skip'}) : heard && teams[game.active].here && button('Lock it in', () => act(game.active, {type: 'lock'}), 'go'));
     showLine({slot: pick, label: `${active().name} here?`});
   }
   function disagree() {
     const names = game.players.filter((p, i) => canBet(i)).map(p => p.name).join(', ');
     say('Does anyone disagree?', el('p', {}, `${active().name} say ${gapName(active().films, pick).toLowerCase()}. Still deciding: ${names}.`),
-      el('p', {className: 'count'}, el('b', {}, String(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)))), button('Reveal now', reveal, 'quiet')));
+      el('div', {className: 'count'}, leader(String(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)))), button('Reveal now', reveal, 'quiet')));
     showLine({slot: pick, label: `${active().name} say here`, bets: bets.map(b => ({slot: b.slot, name: game.players[b.player].name}))});
   }
   async function revealed() {
@@ -347,7 +349,7 @@ export async function openHost() {
     const [best, ...others] = ranking(game);
     say(headline(), endNote() && el('p', {}, endNote()), game.solo && missList(best.missed),
       ...others.map(p => el('p', {}, el('b', {}, `${p.name}, ${count(p.films.length)}: `), p.films.map(f => `${f.title} (${f.year})`).join(', '))),
-      button('Play again', () => act(0, {type: 'begin'}), 'go'), el('p', {className: 'tip'}, 'To help the test, tap “Copy test data” on a phone and paste it into the chat.'));
+      button('Play again', () => act(0, {type: 'begin'}), 'go'), copyButton(report), el('p', {className: 'tip'}, 'To help the test, paste the test data into the chat.'));
     room3d.show({films: best.films, small: true, wide: true});
   }
 
@@ -358,7 +360,7 @@ export async function openHost() {
   }
   function report() {
     const loads = record.filter(r => r.event === 'load'), turns = record.filter(r => r.event === 'turn');
-    return ['shared screen test 4', `clip length ${CLIP_SECONDS}`, navigator.userAgent,
+    return ['shared screen test 5', `clip length ${CLIP_SECONDS}`, navigator.userAgent,
       `turns ${turns.length}, turns that had to wait ${turns.filter(t => t.waited > 0).length}, waits ${turns.map(t => t.waited).join(' ')}`,
       `loads ${loads.length}, not ready ${loads.filter(l => l.result !== 'ready').map(l => l.id + ' ' + l.result).join('; ') || 'none'}`,
       ...record.map(r => JSON.stringify(r))].join('\n');

@@ -1,5 +1,5 @@
 // A phone's timeline: plaster years with tappable gaps, and one open gap that holds the sheet or a star.
-import {plaster} from './decades.js';
+import {plasterLine} from './decades.js';
 import {openGaps} from './rules.js';
 import {el, button, gapName} from './ui.js';
 
@@ -15,13 +15,13 @@ export function yearList(films, {open = null, kind = 'sheet', hint = '', onpick,
       else if (theirs?.slot === i) box.append(el('div', {className: 'gap theirs'}, theirs.text));
       else if (onpick) { const b = button(gapName(films, i), () => onpick(i), 'gap'); b.disabled = taken.includes(i); box.append(b); }
     }
-    if (films[i]) box.append(el('div', {className: 'row'}, plaster(films[i].year), el('span', {}, films[i].title)));
+    if (films[i]) box.append(el('div', {className: 'row'}, plasterLine(films[i].year), el('span', {className: 'tape'}, films[i].title)));
   }
   return box;
 
   function openGap(name) {
     const prop = kind === 'star' ? el('span', {className: 'star', 'aria-hidden': 'true'}, '★') : Object.assign(new Image(), {src: 'img/sheet.webp', alt: '', draggable: false});
-    const words = el('div', {}, el('b', {}, name), hint && el('small', {}, hint), onhold && el('i'));
+    const words = el('div', {}, el('b', {}, name), hint && el('small', {className: onhold ? 'bar' : ''}, el('span', {}, hint)));
     if (!onhold) return el('div', {className: 'held'}, prop, words);
     const b = el('button', {type: 'button', className: 'held can'}, prop, words);
     let timer;
