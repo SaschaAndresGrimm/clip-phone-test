@@ -2,6 +2,7 @@
 // started the video and been stopped again at its first moments.
 export const CLIP_SECONDS = 30;
 const LOAD_LIMIT_MS = 90000;
+const AD_AFTER_MS = 1500;
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 export class Clips {
@@ -43,30 +44,35 @@ export class Clips {
       this.skip = false;
       const t0 = performance.now();
       this.heard = [];
-      this.yt.unMute();
+      this.yt.mute();
       this.yt.setVolume(100);
       this.#stopAtFirstFrame();
       this.yt.loadVideoById({videoId: clip.id, startSeconds: clip.start});
       const result = await this.#untilPlaying(clip, job, t0);
-      this.onState = null;
       if (job !== this.job) return null;
-      this.log({event: 'load', film: clip.film.title, kind: clip.kind, id: clip.id, result, seconds: since(t0)});
+      this.onState = null;
+      clearTimeout(this.adTimer);
+      this.log({event: 'load', film: clip.film.title, kind: clip.kind, id: clip.id, result, ad: this.ad, seconds: since(t0)});
       this.yt.pauseVideo();
       if (result === 'ready') return clip;
     }
     return null;
   }
 
-  // After any ad, YouTube reports the clip as buffering (3) and then playing (1). Muting at the first
-  // and pausing at the second keeps a snippet of the song from being heard. Ads are left alone.
+  // The clip loads muted, so nobody hears it during the previous turn. An ad gets its sound back: it shows as
+  // "unstarted" (-1) that lasts, while a clip without an ad moves on within about half a second. After the ad
+  // the clip buffers (3), which mutes it again, and then plays (1), which pauses it.
   #stopAtFirstFrame() {
-    let loaded = false, caught = false;
-    this.caught = false;
+    let loaded = false;
+    this.caught = this.ad = false;
+    clearTimeout(this.adTimer);
     this.onState = state => {
-      const known = this.yt.getDuration() > 0;
-      if (state === -1) { loaded = known; if (caught) this.yt.unMute(); caught = false; }
-      else if (state === 3 && loaded) { caught = true; this.yt.mute(); }
-      else if (state === 1 && caught) { this.yt.pauseVideo(); this.caught = true; }
+      clearTimeout(this.adTimer);
+      if (state === -1) {
+        loaded = this.yt.getDuration() > 0;
+        this.adTimer = setTimeout(() => { loaded = this.ad = true; this.yt.unMute(); }, AD_AFTER_MS);
+      } else if (state === 3) this.yt.mute();
+      else if (state === 1 && loaded) { this.yt.pauseVideo(); this.caught = true; }
     };
   }
 
@@ -99,6 +105,7 @@ export class Clips {
     for (;;) {
       await wait(100);
       const played = this.yt.getCurrentTime() - from;
+      if (this.yt.isMuted()) this.yt.unMute();
       if (this.stopped) { result = 'stopped'; break; }
       if (this.heard.some(h => h.startsWith('error'))) { result = 'error'; break; }
       if (!started && played > 0.2) {

@@ -130,7 +130,7 @@ export async function openHost() {
     const kinds = mode === 'mix' ? shuffle(['theme', 'trailer']) : [mode];
     return kinds.flatMap(kind => film[kind + 's'].map(([id, start]) => ({film, kind, id, start})));
   }
-  // Loads the next clip while the teams are still busy with this one, so an ad costs less waiting.
+  // Loads the next clip while everyone looks at the reveal, so an ad costs less waiting.
   function preloadNext() {
     const p = preload = {clip: null, done: false, readyAt: 0};
     p.promise = (async () => {
@@ -178,12 +178,12 @@ export async function openHost() {
       onPicture() { picture = true; render(); }
     }).then(started => {
       playing = false;
-      if (preload === p) preloadNext();
       return started;
     });
     const started = await played;
     if (!started && phase === 'placing') {
       log({event: 'never started', id: clip.id});
+      preloadNext();
       return turnStart();
     }
     render();
@@ -208,6 +208,8 @@ export async function openHost() {
     log({event: 'reveal', film: result.film.title, right: keeper === game.active, said, misses: active().misses, bets: bets.length});
     phase = 'reveal';
     render();
+    // Only now, or the next clip would be on screen while the teams still think about this one.
+    if (!game.over) played.then(() => { if (phase !== 'over') preloadNext(); });
   }
   function advance() {
     if (game.over) return finish(game.solo ? 'misses' : 'target');
@@ -399,7 +401,7 @@ export async function openHost() {
   }
   function report() {
     const loads = record.filter(r => r.event === 'load'), turns = record.filter(r => r.event === 'turn');
-    return ['shared screen test 8', `clip length ${CLIP_SECONDS}`, navigator.userAgent,
+    return ['shared screen test 9', `clip length ${CLIP_SECONDS}`, navigator.userAgent,
       `turns ${turns.length}, turns that had to wait ${turns.filter(t => t.waited > 0).length}, waits ${turns.map(t => t.waited).join(' ')}`,
       `loads ${loads.length}, not ready ${loads.filter(l => l.result !== 'ready').map(l => l.id + ' ' + l.result).join('; ') || 'none'}`,
       ...record.map(r => JSON.stringify(r))].join('\n');
