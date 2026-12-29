@@ -13,8 +13,10 @@ export function shuffle(list, rng = Math.random) {
   return a;
 }
 
-export function newGame(names, films, rng = Math.random) {
-  const deck = shuffle(films, rng);
+// recent: titles played lately, oldest first. They go to the bottom of the deck, the latest last; at most half the films count as recent.
+export function newGame(names, films, rng = Math.random, recent = []) {
+  const late = recent.slice(-Math.floor(films.length / 2)), age = f => late.lastIndexOf(f.title);
+  const deck = shuffle(films, rng).sort((a, b) => age(a) - age(b));
   const players = names.map(name => ({name, stars: START_STARS, misses: 0, films: [deck.shift()]}));
   return {players, deck, active: 0, solo: names.length === 1, over: false};
 }

@@ -110,7 +110,8 @@ export async function openHost() {
     phase = 'loading';
     record.length = 0;
     turn = 1;
-    game = {...newGame(teams.map(t => t.name), filmsFor(mode)), failed: []};
+    game = {...newGame(teams.map(t => t.name), filmsFor(mode), Math.random, load('recent', [])), failed: []};
+    game.players.forEach(p => remember(p.films[0]));
     game.players.forEach(p => { p.missed = []; });
     log({event: 'game', teams: teams.length, phones: online.length, mode, screen: `${innerWidth}x${innerHeight}`});
     render();
@@ -118,6 +119,8 @@ export async function openHost() {
     preloadNext();
     turnStart();
   }
+  // Remembered on this device, so the next game starts with other films.
+  function remember(film) { save('recent', [...load('recent', []).filter(t => t !== film.title), film.title].slice(-200)); }
   function filmsFor(m) {
     if (m === 'files') return own.films;
     return FILMS.filter(f => m === 'mix' ? f.themes.length + f.trailers.length : f[m + 's'].length);
@@ -201,6 +204,7 @@ export async function openHost() {
     const keeper = resolveTurn(game, result.film, pick, bets);
     result = {...result, keeper, said};
     if (keeper !== game.active) active().missed.push({title: result.film.title, year: result.film.year, said});
+    remember(result.film);
     log({event: 'reveal', film: result.film.title, right: keeper === game.active, said, misses: active().misses, bets: bets.length});
     phase = 'reveal';
     render();
@@ -299,7 +303,7 @@ export async function openHost() {
   const say = (title, ...rest) => {
     const parts = rest.filter(Boolean), below = narrow() && phase !== 'over' ? parts.filter(p => p.tagName === 'BUTTON') : [];
     center.replaceChildren(el('h1', {}, title), ...parts.filter(p => !below.includes(p)));
-    dock.replaceChildren(...below);
+    dock.replaceChildren(...(phase === 'placing' && here() && heard ? [el('p', {}, 'Tap another gap to change your answer.')] : []), ...below);
   };
   function narrow() { return innerWidth <= 700; }
   const fromScreen = (label, m) => button(label, () => act(game?.active ?? 0, m), 'quiet');
@@ -354,8 +358,9 @@ export async function openHost() {
     showLine();
   }
   function placing() {
+    const song = current.kind === 'theme';
     const text = slow ? 'The clip has not started. If an ad is showing, let it finish or skip it. You can also skip this clip without a miss.'
-      : !heard ? 'The clip is starting.' : `${current.kind === 'theme' ? 'The film’s year, not the song’s. ' : ''}${here() ? 'Tap a gap, then lock it in.' : 'Move the sheet and hold it on your phone to lock it in.'}`;
+      : !heard ? 'The clip is starting.' : `${song ? 'The film’s year, not the song’s. ' : ''}${here() ? narrow() ? '' : 'Tap a gap, then lock it in.' : 'Move the sheet and hold it on your phone to lock it in.'}`;
     say(here() ? 'Which year?' : `${active().name}: which year?`, el('p', {}, text), slow ? fromScreen('Skip this clip', {type: 'skip'}) : heard && here() && button(`Lock in: ${gapName(active().films, pick).toLowerCase()}`, () => act(game.active, {type: 'lock'}), 'go'));
     showLine({slot: pick, label: here() ? 'Here?' : `${active().name} here?`}, {open: pick, hint: here() ? '' : `${active().name} lean here`, onpick: here() ? i => act(game.active, {type: 'pick', slot: i}) : undefined});
   }
@@ -394,7 +399,7 @@ export async function openHost() {
   }
   function report() {
     const loads = record.filter(r => r.event === 'load'), turns = record.filter(r => r.event === 'turn');
-    return ['shared screen test 6', `clip length ${CLIP_SECONDS}`, navigator.userAgent,
+    return ['shared screen test 7', `clip length ${CLIP_SECONDS}`, navigator.userAgent,
       `turns ${turns.length}, turns that had to wait ${turns.filter(t => t.waited > 0).length}, waits ${turns.map(t => t.waited).join(' ')}`,
       `loads ${loads.length}, not ready ${loads.filter(l => l.result !== 'ready').map(l => l.id + ' ' + l.result).join('; ') || 'none'}`,
       ...record.map(r => JSON.stringify(r))].join('\n');

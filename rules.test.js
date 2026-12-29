@@ -73,3 +73,10 @@ test('films have a year, enough have clips, and a new game deals one film each',
   assert.equal(g.deck.length, FILMS.length - 4);
   assert.equal(new Set([...g.deck, ...g.players.flatMap(p => p.films)]).size, FILMS.length);
 });
+test('films played lately come last, and never more than half the films wait', () => {
+  const films = Array.from({length: 10}, (_, i) => ({title: 'f' + i, year: 1980 + i}));
+  const order = recent => { const g = newGame(['A'], films, Math.random, recent); return [...g.players[0].films, ...g.deck].map(f => f.title); };
+  assert.deepEqual(order(['f3', 'f1', 'f7']).slice(-3), ['f3', 'f1', 'f7']);
+  assert.deepEqual(order(films.map(f => f.title)).slice(-5), ['f5', 'f6', 'f7', 'f8', 'f9']);
+  assert.equal(new Set(order(['f3', 'gone'])).size, 10);
+});
