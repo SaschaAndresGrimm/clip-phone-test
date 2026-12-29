@@ -43,12 +43,12 @@ export function studio(onpick) {
     }
     const total = items.reduce((n, i) => n + i.size, 0);
     // The video keeps its corner free all the time, so nothing jumps when a clip loads.
-    const from = 14 * u, room = W - from - (narrow || v.wide ? 14 * u : 232), full = (small ? 230 : 450) * u;
+    const from = 14 * u, room = W - from - (narrow ? 14 * u : 232), full = (small ? 230 : 450) * u;
     const plate = narrow ? {w: 900, h: 1950, ground: .80, track: .945} : {w: 1920, h: 1080, ground: .772, track: .962},
       cover = Math.max(W / plate.w, H / plate.h), at = share => H / 2 + (share - .5) * plate.h * cover,
-      ground = v.wide ? H * .9 : small ? H * .875 : narrow ? Math.min(at(plate.ground), H - 290) : at(plate.ground);
+      ground = small ? H * .875 : narrow ? Math.min(at(plate.ground), H - 290) : at(plate.ground);
     // Neither the clapperboard above nor a long timeline may cover the figures.
-    const fit = Math.max(130 * u, small && !v.wide ? Infinity : ground - taken - 16), step = Math.min(full, fit, room / Math.max(total, 1)), k = step / 450;
+    const fit = Math.max(130 * u, small ? Infinity : ground - taken - 16), step = Math.min(full, fit, room / Math.max(total, 1)), k = step / 450;
     bounds = [];
     let x = from + Math.max(0, (room - step * total) / 2);
     const gone = new Set(years.keys()), goneStakes = new Set(stakes.keys());
@@ -67,12 +67,16 @@ export function studio(onpick) {
         if (!y) { y = {img: plaster(it.film.year), label: el('div', {className: 'label'}, el('span', {className: 'tape'}, it.film.title))}; years.set(key, y); set.prepend(y.img); set.append(y.label); fresh(y.img); fresh(y.label); }
         place(y.img, YEAR, c, ground, k);
         y.img.style.setProperty('--k', k);
-        mark(y.label, c, step, ground, k);
+        // In a long line only the sheet's neighbours keep their titles: the years are what counts.
+        const crowded = step < 96, near = slot !== null && (nth === slot || nth === slot - 1);
+        y.label.style.opacity = crowded && !near ? 0 : '';
+        mark(y.label, c, crowded ? step * 1.5 : step, ground, k);
       } else if (it.sheet) {
         if (!standing) { fresh(sheet); fresh(sheetLabel); }
         place(sheet, YEAR, c, ground, k);
         whip.forEach(w => place(w, FLIGHT, c, ground, k));
         sheetLabel.replaceChildren(el('span', {className: 'tape dark'}, label));
+        sheetLabel.style.opacity = step < 96 ? 0 : '';
         mark(sheetLabel, c, step, ground, k);
       } else {
         const key = it.bet.name;
@@ -86,7 +90,7 @@ export function studio(onpick) {
     }
     const cw = (narrow ? 190 : 300 * cover), aim = items.findIndex(i => i.sheet), size = aim < 0 ? null : from + Math.max(0, (room - step * total) / 2) + step * (items.slice(0, aim).reduce((n, i) => n + i.size, 0) + .5);
     if (!camera.style.width) fresh(camera);
-    camera.style.opacity = v.wide ? 0 : 1;
+    camera.style.opacity = narrow || small ? 0 : 1;
     camera.style.width = cw + 'px';
     camera.style.transform = `translate(${Math.max(-cw * .1, Math.min(W - 232 - cw, size === null ? W * .5 : size + cw * .12))}px,${at(plate.track) - cw * .72}px)`;
     if (slot !== null && !standing) { sheet.classList.remove('drop'); void sheet.offsetWidth; sheet.classList.add('drop'); }
@@ -106,6 +110,7 @@ export function studio(onpick) {
   function unveil() {
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return 0;
     root.classList.add('dark');
+    if (!standing) return .5; // A narrow screen shows the timeline as a list, without the sheet.
     const t = window.gsap.timeline();
     t.set(sheet, {opacity: 0}, .75);
     whip.forEach((w, i) => t.set(w, {opacity: 1}, .75 + i * .045).set(w, {opacity: 0}, .75 + (i + 1) * .045));

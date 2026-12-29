@@ -4,7 +4,8 @@ import {allowMotion, whenFaceDown} from './flip.js';
 import {yearList} from './yearlist.js';
 import {filmSet} from './filmset.js';
 import {titleClass} from './decades.js';
-import {el, button, stars, count, gapName, missList, slate, leader, copyButton, load, save, keepAwake} from './ui.js';
+import {programme} from './programme.js';
+import {el, button, stars, count, gapName, slate, leader, copyButton, load, save, keepAwake} from './ui.js';
 
 export function openPhone(code) {
   const root = document.getElementById('root');
@@ -63,7 +64,7 @@ export function openPhone(code) {
     if (key === shown) return;
     shown = key;
     const scroll = main.querySelector('.years')?.scrollTop ?? 0;
-    const parts = content(team, me).filter(Boolean), list = parts.findIndex(p => p.classList.contains('years'));
+    const parts = content(team, me).filter(Boolean), list = parts.findIndex(p => p.classList.contains('years') || p.classList.contains('programme'));
     board.replaceChildren(...(list < 0 ? parts : parts.slice(0, list)));
     rest.replaceChildren(...(list < 0 ? [] : parts.slice(list)));
     clapper.classList.toggle('shut', state.phase === 'placing' || state.phase === 'disagree');
@@ -98,7 +99,7 @@ export function openPhone(code) {
         el('p', {}, armed ? 'The clip starts on the shared screen. Look up!' : 'Tap Ready, then lay this phone face down to start the clip.'),
         !armed && button('Ready', arm, 'go'), button('Start without turning it over', () => send({type: 'start'}), 'quiet')]
         : [head, el('h1', {}, `${other} start the clip`), el('p', {}, 'Listen along. You can disagree with their answer afterwards.'), own];
-      case 'placing': return mine ? [head, el('h1', {}, 'When did it come out?'),
+      case 'placing': return mine ? [head, el('h1', {}, 'When did it come out?'), state.song && el('p', {}, 'The film’s year, not the song’s.'),
         yearList(me.films, {open: state.pick, hint: state.heard ? 'Hold to lock it in' : 'Wait for the clip', onpick: i => send({type: 'pick', slot: i}), onhold: state.heard ? lock : null}),
         state.slow && button('Skip this clip, no miss', () => send({type: 'skip'}), 'quiet')]
         : [head, el('h1', {}, `${other} are deciding`), el('p', {}, 'Where would you put it?'), yearList(state.teams[state.active].films, {open: state.pick, hint: `${other} lean here`})];
@@ -108,7 +109,7 @@ export function openPhone(code) {
         mine && state.starGiven && el('p', {}, 'Star added.'),
         button(state.over ? 'See the result' : 'Next turn', () => send({type: 'next'}), 'go'),
         el('details', {}, el('summary', {}, 'Something wrong with this clip?'), ...['Title was visible', 'Clip gave the year away', 'An ad interrupted'].map(text => button(text, e => { e.target.disabled = true; send({type: 'note', text}); }, 'quiet')))];
-      case 'over': return [head, el('h1', {}, state.headline), state.endNote && el('p', {}, state.endNote), state.solo && missList(me.missed), button('Play again', () => send({type: 'begin'}), 'go'), copyButton(() => report), yearList(me.films)];
+      case 'over': return [head, el('h1', {}, state.headline), state.endNote && el('p', {}, state.endNote), button('Play again', () => send({type: 'begin'}), 'go'), copyButton(() => report), programme(me.films, state.solo ? me.missed : [], false)];
     }
     return [head];
   }

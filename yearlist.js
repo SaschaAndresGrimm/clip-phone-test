@@ -5,14 +5,15 @@ import {el, button, gapName} from './ui.js';
 
 const HOLD = 600;
 
-// opts: open (slot shown open), kind ('sheet' or 'star'), hint (text under the open gap's name), onpick(slot), onhold(), theirs ({slot, text}), taken [slots]
-export function yearList(films, {open = null, kind = 'sheet', hint = '', onpick, onhold, theirs, taken = []} = {}) {
-  const box = el('div', {className: `years ${films.length > 3 ? 'many' : ''} ${onpick || theirs ? '' : 'quiet'}`});
+// opts: open (slot shown open), kind ('sheet' or 'star'), hint (text under the open gap's name), onpick(slot), onhold(), theirs ({slot, text}), bets [{slot, text}] and taken [slots]
+export function yearList(films, {open = null, kind = 'sheet', hint = '', onpick, onhold, theirs, bets = [], taken = []} = {}) {
+  const box = el('div', {className: `years ${films.length > 3 ? 'many' : ''} ${onpick || theirs || open !== null ? '' : 'quiet'}`});
   const gaps = openGaps(films);
   for (let i = 0; i <= films.length; i++) {
     if (gaps.includes(i)) {
       if (open === i) box.append(openGap(gapName(films, i)));
       else if (theirs?.slot === i) box.append(el('div', {className: 'gap theirs'}, theirs.text));
+      else if (bets.some(b => b.slot === i)) box.append(el('div', {className: 'gap theirs'}, bets.find(b => b.slot === i).text));
       else if (onpick) { const b = button(gapName(films, i), () => onpick(i), 'gap'); b.disabled = taken.includes(i); box.append(b); }
     }
     if (films[i]) box.append(el('div', {className: 'row'}, plasterLine(films[i].year), el('span', {className: 'tape'}, films[i].title)));
