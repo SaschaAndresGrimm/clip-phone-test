@@ -8,7 +8,8 @@ const code = (new URLSearchParams(location.search).get('room') || '').toUpperCas
 function front() {
   const input = el('input', {maxlength: '5', placeholder: 'Code', 'aria-label': 'Game code', autocomplete: 'off', autocapitalize: 'characters'});
   const join = () => { const c = input.value.trim().toUpperCase(); if (c.length === 5) location.search = '?room=' + c; };
-  root.replaceChildren(el('main', {className: 'front'},
+  document.body.className = 'start';
+  root.replaceChildren(Object.assign(new Image(), {src: 'img/sheet.webp', alt: '', className: 'hero'}), el('main', {className: 'front'},
     el('h1', {}, 'Which film came first?'),
     el('p', {}, 'Teams take turns. Hear a theme or watch a trailer on the shared screen, then place the film on your timeline.'),
     button('Use this as the shared screen', openHost, 'go'),

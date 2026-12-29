@@ -1,3 +1,5 @@
+import {openGaps} from './rules.js';
+
 export function el(tag, props = {}, ...children) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
@@ -10,6 +12,8 @@ export function el(tag, props = {}, ...children) {
 export const button = (label, onclick, className = '') => el('button', {type: 'button', onclick, className}, label);
 export const stars = n => '★'.repeat(n);
 export const count = n => (n === 1 ? '1 film' : `${n} films`);
+// Where the sheet stands until the team moves it.
+export const middleGap = films => { const g = openGaps(films); return g[Math.floor(g.length / 2)]; };
 export const gapName = (films, i) =>
   i === 0 ? `Before ${films[0].year}` : i === films.length ? `After ${films[i - 1].year}` : `Between ${films[i - 1].year} and ${films[i].year}`;
 
