@@ -257,4 +257,4 @@ summary{min-height:44px;padding:10px 0;cursor:pointer}
 }
 @media (prefers-reduced-motion:reduce){.silk{animation:none!important}.plaster,.sheet,.label,.stake,.camera,.sticks .top{transition:none}.sheet.drop,.leader i,.shut .sticks,.card{animation:none!important}}
 .host.in-reveal header{text-shadow:0 0 .5em #000a}
-.host.in-over .whip{display:none}
+.host.in-over :is(.whip,.sheet){display:none}
