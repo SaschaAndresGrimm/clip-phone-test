@@ -20,6 +20,11 @@ export function studio(onpick) {
   set.append(camera, ...whip, sheet, sheetLabel);
   let bounds = [];           // [{x, slot}]: tapping left of x means that gap
   root.onclick = e => { const x = e.clientX - root.getBoundingClientRect().left, b = bounds.find(o => x < o.x); if (b) onpick(b.slot); };
+  // The sheet also follows a finger or a pressed mouse.
+  let slid = null;
+  root.onpointerdown = () => { slid = -1; };
+  root.onpointermove = e => { if (slid === null || !e.buttons) return; const x = e.clientX - root.getBoundingClientRect().left, b = bounds.find(o => x < o.x); if (b && b.slot !== slid) { slid = b.slot; onpick(b.slot); } };
+  root.onpointerup = root.onpointercancel = () => { slid = null; };
   const years = new Map(), stakes = new Map();
   let last = null, standing = false, taken = 0; // taken: pixels at the top covered by the clapperboard
 

@@ -14,8 +14,8 @@ c=pow(c,vec3(1./2.2));c+=(h(gl_FragCoord.xy+fract(t)*91.)-.5)*.022;gl_FragColor=
 const picture = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
 const within = (promise, ms) => Promise.race([promise, new Promise((_, no) => setTimeout(no, ms, new Error('slow')))]);
 
-// Returns the element to show, and load/play/stop. `tall` picks the pictures made for phones.
-export function filmSet(tall) {
+// Returns the element to show, and load/play/stop. `isTall` tells whether to use the pictures made for upright phones.
+export function filmSet(isTall) {
   const box = document.createElement('div'), canvas = document.createElement('canvas'), typed = document.createElement('b');
   box.className = 'filmset';
   typed.setAttribute('aria-hidden', 'true');
@@ -23,7 +23,7 @@ export function filmSet(tall) {
   const gl = canvas.getContext('webgl', {alpha: false, antialias: false});
   const light = {a: 0, b: 0, zoom: 1.12};
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let running = false, ratio = 1, at, textures, year = 0, loading = Promise.resolve(), tl;
+  let running = false, ratio = 1, at, textures, year = 0, tall = false, loading = Promise.resolve(), tl;
   if (gl) {
     const prog = gl.createProgram();
     for (const [type, src] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, FRAG]]) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(prog, s); }
@@ -62,8 +62,9 @@ export function filmSet(tall) {
   }
   // Safe to call again for the same year. Never rejects: without pictures the year appears in type on black.
   function load(y) {
-    if (y === year) return loading;
+    if (y === year && tall === isTall()) return loading;
     year = y;
+    tall = isTall();
     const base = `img/set/${setName(y)}${tall ? 'p' : ''}`;
     return loading = (async () => {
       let pics = null;

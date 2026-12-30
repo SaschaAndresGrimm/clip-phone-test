@@ -2,7 +2,7 @@
 // started the video and been stopped again at its first moments.
 export const CLIP_SECONDS = 30;
 const LOAD_LIMIT_MS = 90000;
-const AD_AFTER_MS = 1500;
+const AD_AFTER_MS = 2500;
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 export class Clips {
@@ -110,6 +110,9 @@ export class Clips {
       if (this.heard.some(h => h.startsWith('error'))) { result = 'error'; break; }
       if (!started && played > 0.2) {
         started = true;
+        // Sent again now that the clip runs, in case the player missed it while it was stopped.
+        this.yt.unMute();
+        this.yt.setVolume(100);
         this.log({event: 'play', id: clip.id, delay: since(t0)});
         onStart();
       }
@@ -121,8 +124,8 @@ export class Clips {
       if (!pictured && played > 6) { pictured = true; onPicture(); }
       if (played >= CLIP_SECONDS || this.yt.getPlayerState() === 0) break;
     }
+    this.log({event: 'end', id: clip.id, result, seconds: since(t0), muted: this.yt.isMuted(), volume: this.yt.getVolume()});
     this.yt.pauseVideo();
-    this.log({event: 'end', id: clip.id, result, seconds: since(t0)});
     return started;
   }
 

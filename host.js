@@ -4,11 +4,11 @@ import {FILMS} from './films.js';
 import {Clips, CLIP_SECONDS, since} from './clips.js';
 import {LocalClips, readFiles} from './local.js';
 import {openRoom} from './net.js';
-import {el, button, stars, count, gapName, middleGap, slate, leader, copyButton, load, save, keepAwake} from './ui.js';
+import {el, button, stars, count, gapName, middleGap, fill, isNarrow, isShort, slate, leader, copyButton, load, save, keepAwake} from './ui.js';
 import {studio} from './studio.js';
 import {filmSet} from './filmset.js';
 import {titleClass} from './decades.js';
-import {yearList} from './yearlist.js';
+import {reels} from './reel.js';
 import {programme} from './programme.js';
 import qrcode from './vendor/qrcode.mjs';
 
@@ -20,9 +20,9 @@ export const MAX_TEAMS = 4;
 export async function openHost() {
   const root = document.getElementById('root');
   document.body.className = 'host';
-  const room3d = studio(i => act(game?.active ?? 0, {type: 'pick', slot: i})), set = filmSet(innerWidth < 700);
+  const room3d = studio(point), set = filmSet(isNarrow), wheel = reels();
   const top = el('header'), center = el('section', {id: 'center'}), clapper = slate(center), stage = el('div', {id: 'stage', className: 'away'}, el('div', {id: 'player'}));
-  // Beside the clapperboard: a scrolling timeline and the buttons on a narrow screen, and the finished programme on any.
+  // Beside the clapperboard: the carousel and the buttons on a phone, and the finished programme on any.
   const side = el('div', {className: 'side'}), dock = el('div', {className: 'dock'});
   root.replaceChildren(room3d.el, set.el, top, clapper, side, stage);
   center.append(el('h1', {}, 'Opening a game…'));
@@ -42,10 +42,11 @@ export async function openHost() {
   picker.onchange = () => { own = readFiles(picker.files, FILMS); render(); };
   const canStart = () => teams.length > 0 && (mode !== 'files' || own.films.length >= MIN_OWN_FILMS);
 
-  const teams = [];           // {name, phones: Set}
+  const hereName = el('input', {maxlength: '14', placeholder: 'Team name', 'aria-label': 'Name of the team on this screen', autocomplete: 'off', value: load('team', '')});
+  const teams = [];           // {name, phones: Set, here: plays on this screen}
   let online = [];
   let mode = 'theme', phase = 'lobby', game = null, preload = null, current = null, played = null, room;
-  let pick = null, bets = [], passed = new Set(), result = null, ended = '', heard = false, playing = false, picture = false, slow = false, deadline = 0, timer = null, starGiven = false, unveiled = 0, best = null;
+  let pick = null, bets = [], passed = new Set(), result = null, ended = '', heard = false, playing = false, picture = false, slow = false, deadline = 0, timer = null, starGiven = false, silent = false, unveiled = 0, best = null, stake = null;
 
   try {
     room = await openRoom({onMessage, onPhones: ids => { online = ids; if (game) log({event: 'phones', count: ids.length}); render(); }});
@@ -54,8 +55,9 @@ export async function openHost() {
       button('Try again', () => location.reload(), 'go'));
     return;
   }
-  let width = innerWidth;
-  addEventListener('resize', () => { if (innerWidth !== width) { width = innerWidth; if (phase !== 'reveal') render(); } });
+  const shape = () => `${innerWidth} ${isShort()}`;
+  let width = shape();
+  addEventListener('resize', () => { if (shape() !== width) { width = shape(); if (phase !== 'reveal') render(); } });
   keepAwake();
   document.addEventListener('visibilitychange', () => { if (!document.hidden) keepAwake(); });
   render();
@@ -67,6 +69,26 @@ export async function openHost() {
     const team = teamOf(phone);
     if (team < 0) return;
     act(team, m);
+  }
+  // This screen can be a team too. With the name of a team that is there already, it joins that one.
+  function joinHere(name) {
+    const clean = name.trim().slice(0, 14) || 'This screen';
+    const t = teams.find(x => x.name.toLowerCase() === clean.toLowerCase());
+    if (t) t.here = true;
+    else if (teams.length < MAX_TEAMS) teams.push({name: clean, phones: new Set(), here: true});
+    render();
+  }
+  function leaveHere() {
+    const i = home();
+    delete teams[i].here;
+    if (!teams[i].phones.size) teams.splice(i, 1);
+    render();
+  }
+  function home() { return teams.findIndex(t => t.here); }
+  // A gap chosen on this screen: the answer of the team that plays here, or the gap for its star.
+  function point(slot) {
+    if (phase === 'placing' && here()) act(game.active, {type: 'pick', slot});
+    else if (phase === 'disagree' && canBet(home()) && slot !== pick) { stake = slot; render(); }
   }
   function joinTeam(phone, {name, index}) {
     let t = teams[index];
@@ -89,7 +111,7 @@ export async function openHost() {
     if (m.type === 'begin' && (phase === 'lobby' || phase === 'over')) begin();
     else if (m.type === 'mode' && phase === 'lobby' && ['mix', 'theme', 'trailer', 'files'].includes(m.mode)) { mode = m.mode; render(); }
     else if (m.type === 'skip' && phase === 'loading' && mine) clips.skipCurrent();
-    else if (m.type === 'skip' && phase === 'placing' && !heard && mine) clips.stop(); // Costs nothing: startClip moves on to another film.
+    else if (m.type === 'skip' && phase === 'placing' && mine) { silent = heard; clips.stop(); } // Costs nothing: startClip moves on to another film.
     else if (m.type === 'retry' && phase === 'stuck') { game.deck.push(...game.failed.splice(0)); preloadNext(); turnStart(); }
     else if (m.type === 'start' && phase === 'ready' && mine) startClip(m.how === 'face down' ? 'face down' : 'tap');
     else if (m.type === 'pick' && phase === 'placing' && mine && slot !== null) { pick = slot; render(); }
@@ -97,11 +119,11 @@ export async function openHost() {
     else if (m.type === 'bet' && phase === 'disagree' && canBet(team) && slot !== null && slot !== pick && !bets.some(b => b.slot === slot)) { bets.push({player: team, slot}); settle(); }
     else if (m.type === 'pass' && phase === 'disagree' && canBet(team)) { passed.add(team); settle(); }
     else if (m.type === 'star' && phase === 'reveal' && mine && !starGiven && !game.solo) { starGiven = true; awardStar(game); render(); }
-    else if (m.type === 'note' && phase === 'reveal') log({event: 'note', text: String(m.text).slice(0, 40), id: result.id});
+    else if (m.type === 'note' && phase === 'reveal') log({event: 'note', text: String(m.text).slice(0, 40), id: result.id, start: current.start});
     else if (m.type === 'next' && phase === 'reveal') advance();
   }
   const active = () => game.players[game.active];
-  const canBet = i => i !== game.active && game.players[i].stars > 0 && !passed.has(i) && !bets.some(b => b.player === i);
+  const canBet = i => i >= 0 && i !== game.active && game.players[i].stars > 0 && !passed.has(i) && !bets.some(b => b.player === i);
 
   // ---- the game ----
   async function begin() {
@@ -148,7 +170,7 @@ export async function openHost() {
     })();
   }
   async function turnStart() {
-    pick = null; bets = []; passed = new Set(); result = null; picture = slow = heard = starGiven = false;
+    pick = stake = null; bets = []; passed = new Set(); result = null; picture = slow = heard = starGiven = silent = false;
     phase = 'loading';
     render();
     // After a quick lock and reveal, the last clip may still be stopping. Its successor starts loading only then.
@@ -181,8 +203,8 @@ export async function openHost() {
       return started;
     });
     const started = await played;
-    if (!started && phase === 'placing') {
-      log({event: 'never started', id: clip.id});
+    if ((!started || silent) && phase === 'placing') {
+      log({event: started ? 'no sound' : 'never started', id: clip.id});
       preloadNext();
       return turnStart();
     }
@@ -269,8 +291,8 @@ export async function openHost() {
     drawStatus();
     if (phase !== 'reveal' && unveiled) { unveiled = 0; set.stop(); room3d.relight(); }
     clapper.classList.toggle('shut', phase === 'placing' || phase === 'disagree');
-    document.body.className = `host in-${phase}${stage.className === 'big' ? ' watching' : ''}${narrow() ? ' narrow' : ''}${clips === local ? ' no-video' : ''}`;
-    if (phase !== 'over') side.replaceChildren();
+    document.body.className = `host in-${phase}${stage.className === 'big' ? ' watching' : ''}${isNarrow() ? ' narrow' : isShort() ? ' short' : ''}${clips === local ? ' no-video' : ''}`;
+    if (!compact() || !game || phase === 'reveal') { side.replaceChildren(); wheel.drop(); }
     ({lobby, loading, stuck, ready, placing, disagree, reveal: revealed, over})[phase]();
   }
   // Always in the same place with the same parts, so nothing jumps when a phone drops out or a turn moves on.
@@ -281,12 +303,12 @@ export async function openHost() {
     const steps = ['Load', 'Start', 'Place', 'Disagree', 'Reveal'];
     top.replaceChildren(...[
       el('div', {className: 'teams'}, ...game.players.map((p, i) => {
-        const here = teams[i].here || [...teams[i].phones].some(id => online.includes(id));
+        const linked = teams[i].here || [...teams[i].phones].some(id => online.includes(id));
         return el('div', {className: `team ${i === game.active && phase !== 'over' ? 'on' : ''}`},
-          !teams[i].here && el('b', {}, p.name),
+          !(game.solo && teams[i].here) && el('b', {}, p.name),
           el('span', {}, game.solo ? `${count(p.films.length)}, ${p.misses} of ${MAX_MISSES} misses` : `${p.films.length}/${TARGET}`),
           !game.solo && el('span', {className: 'stars', 'aria-label': `${p.stars} stars`}, stars(p.stars)),
-          !teams[i].here && el('small', {className: here ? 'here' : ''}, here ? 'phone linked' : 'phone away'));
+          !(game.solo && teams[i].here) && el('small', {className: linked ? 'here' : ''}, teams[i].here ? 'this screen' : linked ? 'phone linked' : 'phone away'));
       })),
       phase !== 'over' && el('ol', {className: 'steps', 'aria-label': 'This turn'}, ...steps.map((s, i) => {
         if (game.solo && i === 3) return null;
@@ -301,34 +323,30 @@ export async function openHost() {
     const big = playing && picture && current.kind === 'trailer';
     stage.className = clips === local ? 'away' : big ? 'big' : playing || loading ? 'small' : 'away';
   }
-  // On a narrow screen the buttons sit below the timeline, in reach of a thumb.
+  // On a phone the buttons sit below the timeline, in reach of a thumb.
   const say = (title, ...rest) => {
-    const parts = rest.filter(Boolean), below = narrow() && phase !== 'over' ? parts.filter(p => p.tagName === 'BUTTON') : [];
+    const parts = rest.filter(Boolean), below = compact() && phase !== 'over' && phase !== 'lobby' ? parts.filter(p => p.tagName === 'BUTTON') : [];
     center.replaceChildren(el('h1', {}, title), ...parts.filter(p => !below.includes(p)));
-    dock.replaceChildren(...(phase === 'placing' && here() && heard ? [el('p', {}, 'Tap another gap to change your answer.')] : []), ...below);
+    dock.replaceChildren(...below);
   };
-  function narrow() { return innerWidth <= 700; }
+  function compact() { return isNarrow() || isShort(); }
   const fromScreen = (label, m) => button(label, () => act(game?.active ?? 0, m), 'quiet');
-  let scrolled = 0, centred = null;
-  function showLine(o = {}, list = {}) {
-    if (!narrow()) return room3d.show({films: active().films, small: stage.className === 'big', ...o});
+  // On a phone the timeline is a carousel, on a larger screen the whole film set.
+  function showLine(o = {}, next = {}) {
+    if (!compact()) return room3d.show({films: active().films, small: stage.className === 'big', ...o});
     room3d.show({films: []});
-    const years = yearList(active().films, list);
-    side.replaceChildren(years, dock);
-    years.scrollTop = scrolled;
-    years.onscroll = () => { scrolled = years.scrollTop; };
-    // Brings a newly chosen gap to the middle, so the choices on both sides show.
-    const spot = list.open ?? null;
-    if (spot !== null && centred !== `${turn} ${spot}`) years.querySelector('.held')?.scrollIntoView({block: 'center'});
-    centred = `${turn} ${spot}`;
+    fill(side, [wheel.show(turn, active().films, {slot: null, ...next}).el, dock]);
   }
-  function here() { return teams[game.active].here; }
+  function here() { return teams[game.active]?.here; }
 
   function lobby() {
     const url = `${location.origin}${location.pathname}?room=${room.code}`;
     const old = center.querySelector('.lobby');
     const list = el('div', {className: 'lobbyteams'}, ...teams.map(t => el('div', {}, el('b', {}, t.name), el('span', {}, t.here ? 'on this screen' : t.phones.size === 1 ? '1 phone' : `${t.phones.size} phones`))));
-    if (!teams.length) list.append(el('p', {}, 'No teams yet. No second device? '), button('Play alone on this screen', () => { teams.push({name: 'Solo', phones: new Set(), here: true}); render(); }, 'quiet'));
+    const playing = home() >= 0;
+    if (!teams.length) list.append(el('p', {}, 'No teams yet.'));
+    const own = playing ? button('Stop playing on this screen', leaveHere, 'quiet')
+      : teams.length < MAX_TEAMS && el('form', {className: 'join', onsubmit: e => { e.preventDefault(); save('team', hereName.value.trim()); joinHere(hereName.value); }}, hereName, el('button', {type: 'submit'}, 'Play on this screen'));
     const go = button('Start the game', () => act(0, {type: 'begin'}), 'go');
     go.disabled = !canStart();
     const modes = el('div', {className: 'choice', role: 'group', 'aria-label': 'Clips'}, ...[['theme', 'Themes'], ['mix', 'Mix'], ['trailer', 'Trailers'], ['files', 'My music files']].map(([id, label]) => {
@@ -336,7 +354,7 @@ export async function openHost() {
       b.setAttribute('aria-pressed', mode === id);
       return b;
     }));
-    const right = el('div', {}, el('h1', {}, 'Scan to join'), el('p', {}, `Every team needs at least one phone. Up to ${MAX_TEAMS} teams.`), list, modes, mode === 'files' ? ownFiles() : el('p', {className: 'own'}, mode === 'theme' ? 'YouTube shows the name of the tune, not the film.' : 'YouTube shows the film’s title for a moment when a trailer starts.'), go);
+    const right = el('div', {}, el('h1', {}, 'Scan to join'), el('p', {}, `Each team joins with its own phone. One team can play on this screen, also alone. Up to ${MAX_TEAMS} teams.`), list, own, modes, mode === 'files' ? ownFiles() : el('p', {className: 'own'}, mode === 'theme' ? 'YouTube shows the name of the tune, not the film.' : 'YouTube shows the film’s title for a moment when a trailer starts.'), go);
     if (old) old.lastChild.replaceWith(right);
     else center.replaceChildren(el('div', {className: 'lobby'}, el('div', {className: 'code'}, qr(url), el('b', {}, room.code), el('span', {}, url.replace(/^https?:\/\//, '').replace(/\?.*/, ''))), right));
   }
@@ -360,25 +378,43 @@ export async function openHost() {
     showLine();
   }
   function placing() {
-    const song = current.kind === 'theme';
+    const song = current.kind === 'theme', films = active().films, mine = here();
     const text = slow ? 'The clip has not started. If an ad is showing, let it finish or skip it. You can also skip this clip without a miss.'
-      : !heard ? 'The clip is starting.' : `${song ? 'The film’s year, not the song’s. ' : ''}${here() ? narrow() ? '' : 'Tap a gap, then lock it in.' : 'Move the sheet and hold it on your phone to lock it in.'}`;
-    say(here() ? 'Which year?' : `${active().name}: which year?`, el('p', {}, text), slow ? fromScreen('Skip this clip', {type: 'skip'}) : heard && here() && button(`Lock in: ${gapName(active().films, pick).toLowerCase()}`, () => act(game.active, {type: 'lock'}), 'go'));
-    showLine({slot: pick, label: here() ? 'Here?' : `${active().name} here?`}, {open: pick, hint: here() ? '' : `${active().name} lean here`, onpick: here() ? i => act(game.active, {type: 'pick', slot: i}) : undefined});
+      : !heard ? 'The clip is starting.' : `${song ? 'The film’s year, not the song’s. ' : ''}${!mine ? 'Swipe the timeline on your phone, then lock it in.' : compact() ? 'Swipe the timeline.' : 'Click a gap or drag the sheet, then lock it in.'}`;
+    const go = mine && heard && button('', () => { if (compact()) pick = wheel.slot(); act(game.active, {type: 'lock'}); }, 'go');
+    const name = slot => { if (go) go.textContent = `Lock in: ${gapName(films, slot).toLowerCase()}`; };
+    const line = {slot: pick, live: !!mine, marks: mine ? [] : [{slot: pick, text: active().name}], onmove: name, onpick: point};
+    name(pick);
+    say(mine ? 'Which year?' : `${active().name}: which year?`, el('p', {}, text), go, slow && fromScreen('Skip this clip', {type: 'skip'}),
+      heard && mine && clips === youtube && button('No sound? Skip, no miss', () => act(game.active, {type: 'skip'}), 'quiet'));
+    showLine({slot: pick, label: mine ? 'Here?' : `${active().name} here?`}, line);
   }
   function disagree() {
-    const names = game.players.filter((p, i) => canBet(i)).map(p => p.name).join(', ');
-    say('Does anyone disagree?', el('p', {}, `${active().name} say ${gapName(active().films, pick).toLowerCase()}. Still deciding: ${names}.`),
-      el('div', {className: 'count'}, leader(String(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)))), button('Reveal now', reveal, 'quiet')));
-    showLine({slot: pick, label: `${active().name} say here`, bets: bets.map(b => ({slot: b.slot, name: game.players[b.player].name}))},
-      {theirs: {slot: pick, text: `${gapName(active().films, pick)}: ${active().name}`}, bets: bets.map(b => ({slot: b.slot, text: `★ ${game.players[b.player].name}: ${gapName(active().films, b.slot).toLowerCase()}`}))});
+    const films = active().films, names = game.players.filter((p, i) => canBet(i)).map(p => p.name).join(', '), me = home(), mine = canBet(me);
+    const marks = [{slot: pick, text: active().name}, ...bets.map(b => ({slot: b.slot, text: `★ ${game.players[b.player].name}`}))];
+    const taken = slot => marks.some(m => m.slot === slot);
+    if (stake !== null && taken(stake)) stake = null;
+    const go = mine && button('', () => act(me, {type: 'bet', slot: stake}), 'go');
+    const name = slot => {
+      stake = slot === null || taken(slot) ? null : slot;
+      if (!go) return;
+      go.disabled = stake === null;
+      go.textContent = stake === null ? `${compact() ? 'Swipe to' : 'Click'} another gap to disagree` : `Stake a star: ${gapName(films, stake).toLowerCase()}`;
+    };
+    if (mine) name(stake);
+    say(mine ? `${game.players[me].name}, do you disagree?` : 'Does anyone disagree?', el('p', {}, `${active().name} say ${gapName(films, pick).toLowerCase()}. Still deciding: ${names}.`),
+      el('div', {className: 'count'}, leader(String(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)))), !mine && button('Reveal now', reveal, 'quiet')),
+      go, mine && button('No, we agree', () => act(me, {type: 'pass'}), 'quiet'));
+    showLine({slot: pick, label: `${active().name} say here`, bets: [...bets.map(b => ({slot: b.slot, name: game.players[b.player].name})), ...(mine && stake !== null ? [{slot: stake, name: 'Here?'}] : [])]},
+      {slot: pick, once: true, live: mine, kind: mine ? 'star' : 'sheet', marks, onmove: mine ? name : undefined});
   }
   async function revealed() {
     if (unveiled === turn) return;
     unveiled = turn;
     const shown = turn, {film} = result;
     const title = el('h1', {className: titleClass(film)}, film.title), said = el('p', {}, headline()), next = fromScreen(game.over ? 'See the result' : 'Next turn', {type: 'next'});
-    const words = [title, said, next];
+    const star = !game.solo && here() && button('We named it: add a star', () => { act(game.active, {type: 'star'}); star.disabled = true; star.textContent = 'Star added'; }, 'quiet');
+    const words = [title, said, star, next].filter(Boolean);
     words.forEach(w => { w.style.opacity = 0; });
     center.replaceChildren(...words);
     await set.load(film.year);
@@ -390,7 +426,7 @@ export async function openHost() {
       button('Play again', () => act(0, {type: 'begin'}), 'go'), copyButton(report), el('p', {className: 'tip'}, 'To help the test, paste the test data into the chat.'));
     room3d.show({films: []});
     // Built once, so it doesn't start over when a phone drops out.
-    if (side.dataset.shown !== `${record.length} ${innerWidth}` || !side.children.length) side.replaceChildren(programme(first.films, game.solo ? first.missed : [], !narrow()));
+    if (side.dataset.shown !== `${record.length} ${innerWidth}` || !side.children.length) side.replaceChildren(programme(first.films, game.solo ? first.missed : [], !compact()));
     side.dataset.shown = `${record.length} ${innerWidth}`;
   }
 
@@ -401,7 +437,7 @@ export async function openHost() {
   }
   function report() {
     const loads = record.filter(r => r.event === 'load'), turns = record.filter(r => r.event === 'turn');
-    return ['shared screen test 9', `clip length ${CLIP_SECONDS}`, navigator.userAgent,
+    return ['shared screen test 10', `clip length ${CLIP_SECONDS}`, navigator.userAgent,
       `turns ${turns.length}, turns that had to wait ${turns.filter(t => t.waited > 0).length}, waits ${turns.map(t => t.waited).join(' ')}`,
       `loads ${loads.length}, not ready ${loads.filter(l => l.result !== 'ready').map(l => l.id + ' ' + l.result).join('; ') || 'none'}`,
       ...record.map(r => JSON.stringify(r))].join('\n');

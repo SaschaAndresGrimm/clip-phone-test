@@ -9,6 +9,15 @@ export function el(tag, props = {}, ...children) {
   e.append(...children.filter(c => c !== null && c !== undefined && c !== false));
   return e;
 }
+// Fills a box, but leaves its first part in place if it is already there.
+export function fill(box, parts) {
+  if (!parts.length || box.firstChild !== parts[0]) return box.replaceChildren(...parts);
+  while (box.lastChild !== parts[0]) box.lastChild.remove();
+  box.append(...parts.slice(1));
+}
+// The two layouts for phones: upright, and lying on its side with little height. The style sheet uses the same conditions.
+export const isNarrow = () => matchMedia('(max-width:700px) and (min-height:501px),(max-width:700px) and (orientation:portrait)').matches;
+export const isShort = () => matchMedia('(max-height:500px) and (orientation:landscape)').matches;
 export const button = (label, onclick, className = '') => el('button', {type: 'button', onclick, className}, label);
 export const stars = n => '★'.repeat(n);
 export const count = n => (n === 1 ? '1 film' : `${n} films`);

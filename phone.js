@@ -2,19 +2,20 @@
 import {joinRoom} from './net.js';
 import {allowMotion, whenFaceDown} from './flip.js';
 import {yearList} from './yearlist.js';
+import {reels} from './reel.js';
 import {filmSet} from './filmset.js';
 import {titleClass} from './decades.js';
 import {programme} from './programme.js';
-import {el, button, stars, count, gapName, slate, leader, copyButton, load, save, keepAwake} from './ui.js';
+import {el, button, stars, count, gapName, fill, slate, leader, copyButton, load, save, keepAwake} from './ui.js';
 
 export function openPhone(code) {
   const root = document.getElementById('root');
-  const board = el('section'), rest = el('div', {className: 'rest'}), clapper = slate(board), main = el('main', {}, clapper, rest), note = el('div', {id: 'note', role: 'status'}), set = filmSet(true);
+  const board = el('section'), rest = el('div', {className: 'rest'}), clapper = slate(board), main = el('main', {}, clapper, rest), note = el('div', {id: 'note', role: 'status'}), set = filmSet(() => innerHeight >= innerWidth), wheel = reels();
   root.replaceChildren(set.el, note, main);
   document.body.className = 'phone';
   let id = load('phone', null);
   if (!id) save('phone', id = crypto.randomUUID());
-  let state = null, armed = null, bet = null, shown = '', choosing = false, warning, phase = '', unveiled = false, settled = 0, report = '';
+  let state = null, armed = null, shown = '', choosing = false, warning, phase = '', unveiled = false, settled = 0, report = '';
   // Kept across redraws, so nobody loses a half-typed name when another team joins.
   const nameInput = el('input', {maxlength: '14', placeholder: 'New team name', 'aria-label': 'New team name', autocomplete: 'off', value: load('team', '')});
 
@@ -54,22 +55,19 @@ export function openPhone(code) {
     const me = state.teams[team];
     if (state.phase !== phase) { if (phase) settled = performance.now() + 400; phase = state.phase; }
     if (state.phase !== 'ready') disarm();
-    if (state.phase !== 'disagree') bet = null;
+    if (state.phase !== 'placing' && state.phase !== 'disagree') wheel.drop();
     document.body.className = `phone in-${me && !choosing ? state.phase : 'lobby'}`;
     if (state.soon) set.load(state.soon);
     if (state.phase !== 'reveal' && unveiled) { unveiled = false; set.stop(); }
     // Skip identical redraws, so typing a name or scrolling is not interrupted.
     const {seconds, ...view} = state;
-    const key = JSON.stringify([view, !!armed, bet, choosing]);
+    const key = JSON.stringify([view, !!armed, choosing]);
     if (key === shown) return;
     shown = key;
-    const scroll = main.querySelector('.years')?.scrollTop ?? 0;
-    const parts = content(team, me).filter(Boolean), list = parts.findIndex(p => p.classList.contains('years') || p.classList.contains('programme'));
+    const parts = content(team, me).filter(Boolean), list = parts.findIndex(p => p.classList.contains('years') || p.classList.contains('reel') || p.classList.contains('programme'));
     board.replaceChildren(...(list < 0 ? parts : parts.slice(0, list)));
-    rest.replaceChildren(...(list < 0 ? [] : parts.slice(list)));
+    fill(rest, list < 0 ? [] : parts.slice(list));
     clapper.classList.toggle('shut', state.phase === 'placing' || state.phase === 'disagree');
-    const years = main.querySelector('.years');
-    if (years) { years.scrollTop = scroll; years.querySelector('.held')?.scrollIntoView({block: 'nearest'}); }
     if (state.phase === 'reveal' && me && !unveiled) unveil();
   }
   // In step with the shared screen, which takes about a second to pull the sheet away.
@@ -99,16 +97,15 @@ export function openPhone(code) {
         el('p', {}, armed ? 'The clip starts on the shared screen. Look up!' : 'Tap Ready, then lay this phone face down to start the clip.'),
         !armed && button('Ready', arm, 'go'), button('Start without turning it over', () => send({type: 'start'}), 'quiet')]
         : [head, el('h1', {}, `${other} start the clip`), el('p', {}, 'Listen along. You can disagree with their answer afterwards.'), own];
-      case 'placing': return mine ? [head, el('h1', {}, 'When did it come out?'), state.song && el('p', {}, 'The film’s year, not the song’s.'),
-        yearList(me.films, {open: state.pick, hint: state.heard ? 'Hold to lock it in' : 'Wait for the clip', onpick: i => send({type: 'pick', slot: i}), onhold: state.heard ? lock : null}),
-        state.slow && button('Skip this clip, no miss', () => send({type: 'skip'}), 'quiet')]
-        : [head, el('h1', {}, `${other} are deciding`), el('p', {}, 'Where would you put it?'), yearList(state.teams[state.active].films, {open: state.pick, hint: `${other} lean here`})];
+      case 'placing': return mine ? [head, el('h1', {}, 'When did it come out?'), el('p', {}, `${state.song ? 'The film’s year, not the song’s. ' : ''}Swipe the timeline.`), ...placing(me.films),
+        (state.slow || state.heard) && button(state.heard ? 'No sound? Skip it, no miss' : 'Skip this clip, no miss', () => send({type: 'skip'}), 'quiet')]
+        : [head, el('h1', {}, `${other} are deciding`), el('p', {}, 'Where would you put it?'), watching(state.teams[state.active].films, [{slot: state.pick, text: other}])];
       case 'disagree': return disagree(team, head, mine, other);
       case 'reveal': return [el('h1', {className: titleClass(state.result), 'aria-label': `${state.result.title}, ${state.result.year}`}, state.result.title), el('p', {}, state.headline),
         mine && !state.solo && !state.starGiven && button('We named it: add a star', () => send({type: 'star'}), 'quiet'),
         mine && state.starGiven && el('p', {}, 'Star added.'),
         button(state.over ? 'See the result' : 'Next turn', () => send({type: 'next'}), 'go'),
-        el('details', {}, el('summary', {}, 'Something wrong with this clip?'), ...['Title was visible', 'Clip gave the year away', 'An ad interrupted'].map(text => button(text, e => { e.target.disabled = true; send({type: 'note', text}); }, 'quiet')))];
+        el('details', {}, el('summary', {}, 'Something wrong with this clip?'), ...['It started at a dull spot', 'Title was visible', 'Clip gave the year away', 'An ad interrupted'].map(text => button(text, e => { e.target.disabled = true; send({type: 'note', text}); }, 'quiet')))];
       case 'over': return [head, el('h1', {}, state.headline), state.endNote && el('p', {}, state.endNote), button('Play again', () => send({type: 'begin'}), 'go'), copyButton(() => report), programme(me.films, state.solo ? me.missed : [], false)];
     }
     return [head];
@@ -128,15 +125,26 @@ export function openPhone(code) {
     return b;
   }
 
-  function lock() { navigator.vibrate?.(60); send({type: 'lock'}); }
+  // The carousel with its button, whose words follow the swipe.
+  function placing(films) {
+    const b = button('', () => { navigator.vibrate?.(60); send({type: 'pick', slot: r.slot()}); send({type: 'lock'}); }, 'go lock');
+    b.disabled = !state.heard;
+    const r = wheel.show('turn', films, {slot: state.pick, live: true, onpick: slot => send({type: 'pick', slot}),
+      onmove: slot => { b.textContent = state.heard ? `Lock in: ${gapName(films, slot).toLowerCase()}` : 'Wait for the clip'; }});
+    return [r.el, b];
+  }
+  const watching = (films, marks) => wheel.show('turn', films, {slot: state.pick, marks}).el;
 
   function disagree(team, head, mine, other) {
-    const films = state.teams[state.active].films;
-    const theirs = {slot: state.pick, text: `${gapName(films, state.pick)}: ${mine ? 'your answer' : other}`};
-    if (mine) return [head, el('h1', {}, 'Locked in'), el('p', {}, 'The other teams can now disagree.'), yearList(films, {open: state.pick, hint: 'Your answer'})];
-    if (!state.waiting[team]) return [head, el('h1', {}, state.bets.some(b => b.player === team) ? 'Star staked' : 'Waiting for the reveal'), yearList(films, {theirs, open: state.bets.find(b => b.player === team)?.slot ?? null, kind: 'star', hint: 'Your star'})];
-    return [head, el('h1', {}, 'Do you disagree?'), el('p', {}, `Tap another gap to stake a star. If ${other} are wrong and you are right, you take the film. Otherwise the star is gone.`),
-      yearList(films, {theirs, taken: state.bets.map(b => b.slot), open: bet, kind: 'star', hint: 'Hold to stake a star', onpick: i => { bet = i; draw(); }, onhold: () => { navigator.vibrate?.(60); send({type: 'bet', slot: bet}); }}),
-      button('No, we agree', () => send({type: 'pass'}), 'go')];
+    const films = state.teams[state.active].films, marks = [{slot: state.pick, text: mine ? 'Your answer' : other}, ...state.bets.map(b => ({slot: b.slot, text: `★ ${state.teams[b.player].name}`}))];
+    if (mine) return [head, el('h1', {}, 'Locked in'), el('p', {}, 'The other teams can now disagree.'), watching(films, marks)];
+    if (!state.waiting[team]) return [head, el('h1', {}, state.bets.some(b => b.player === team) ? 'Star staked' : 'Waiting for the reveal'), watching(films, marks)];
+    const b = button('', () => { navigator.vibrate?.(60); send({type: 'bet', slot: r.slot()}); }, 'go lock');
+    const r = wheel.show('turn', films, {slot: state.pick, once: true, live: true, kind: 'star', marks, onmove: slot => {
+      b.disabled = marks.some(m => m.slot === slot);
+      b.textContent = b.disabled ? 'Swipe to another gap to disagree' : `Stake a star: ${gapName(films, slot).toLowerCase()}`;
+    }});
+    return [head, el('h1', {}, 'Do you disagree?'), el('p', {}, `Stake a star on another gap. If ${other} are wrong and you are right, you take the film. Otherwise the star is gone.`),
+      r.el, b, button('No, we agree', () => send({type: 'pass'}), 'quiet')];
   }
 }
