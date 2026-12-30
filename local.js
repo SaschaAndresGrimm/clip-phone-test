@@ -62,6 +62,7 @@ export class LocalClips {
   }
 
   skipCurrent() {}
+  get hangs() { return false; }
   stop() { this.stopped = true; }
   close() { this.stop(); this.audio.pause(); }
 }

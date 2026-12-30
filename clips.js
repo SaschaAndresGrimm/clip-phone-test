@@ -2,7 +2,7 @@
 // started the video and been stopped again at its first moments.
 export const CLIP_SECONDS = 30;
 const LOAD_LIMIT_MS = 90000;
-const AD_AFTER_MS = 2500;
+const SOUND_AFTER_MS = 800, AD_AFTER_MS = 2500;
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 export class Clips {
@@ -11,6 +11,7 @@ export class Clips {
     this.log = log;
     this.job = 0;
     this.heard = [];
+    this.onAd = () => {};
   }
 
   // Must first run from a tap, so the browser allows sound later.
@@ -42,6 +43,7 @@ export class Clips {
     const job = ++this.job;
     for (const clip of candidates) {
       this.skip = false;
+      this.loadingSince = performance.now();
       const t0 = performance.now();
       this.heard = [];
       this.yt.mute();
@@ -52,6 +54,8 @@ export class Clips {
       if (job !== this.job) return null;
       this.onState = null;
       clearTimeout(this.adTimer);
+      clearTimeout(this.soundTimer);
+      this.#showing(false);
       this.log({event: 'load', film: clip.film.title, kind: clip.kind, id: clip.id, result, ad: this.ad, seconds: since(t0)});
       this.yt.pauseVideo();
       if (result === 'ready') return clip;
@@ -59,27 +63,33 @@ export class Clips {
     return null;
   }
 
-  // The clip loads muted, so nobody hears it during the previous turn. An ad gets its sound back: it shows as
-  // "unstarted" (-1) that lasts, while a clip without an ad moves on within about half a second. After the ad
+  // The clip loads muted, so nobody hears it early. An ad gets its sound back: it shows as "unstarted" (-1)
+  // that lasts, while a clip without an ad mostly moves on within a second or two. After the ad
   // the clip buffers (3), which mutes it again, and then plays (1), which pauses it.
   #stopAtFirstFrame() {
     let loaded = false;
     this.caught = this.ad = false;
     clearTimeout(this.adTimer);
+    clearTimeout(this.soundTimer);
     this.onState = state => {
       clearTimeout(this.adTimer);
+      clearTimeout(this.soundTimer);
+      if (state !== -1) this.#showing(false);
       if (state === -1) {
         loaded = this.yt.getDuration() > 0;
-        this.adTimer = setTimeout(() => { loaded = this.ad = true; this.yt.unMute(); }, AD_AFTER_MS);
+        this.soundTimer = setTimeout(() => { loaded = true; this.yt.unMute(); }, SOUND_AFTER_MS);
+        this.adTimer = setTimeout(() => { this.ad = true; this.#showing(true); }, AD_AFTER_MS);
       } else if (state === 3) this.yt.mute();
       else if (state === 1 && loaded) { this.yt.pauseVideo(); this.caught = true; }
     };
   }
 
+  #showing(on) { if (!!this.adNow !== on) { if (!on) this.loadingSince = performance.now(); this.adNow = on; this.onAd(); } }
+
   async #untilPlaying(clip, job, t0) {
     while (performance.now() - t0 < LOAD_LIMIT_MS) {
       if (job !== this.job) return 'replaced';
-      if (this.skip) return 'skipped';
+      if (this.skip) return 'skipped by tap';
       const error = this.heard.find(h => h.startsWith('error'));
       if (error) return error;
       if (this.caught) return 'ready';
@@ -91,6 +101,8 @@ export class Clips {
   }
 
   skipCurrent() { this.skip = true; }
+  // Only for a load that hangs. YouTube does not allow a way around its ads, so an ad does not count as hanging.
+  get hangs() { const ms = performance.now() - this.loadingSince; return ms > (this.adNow ? 60000 : 8000); }
 
   // Plays a ready clip. Times follow the playback position, so an ad cannot shift them.
   // onPicture comes once YouTube's title should have faded.

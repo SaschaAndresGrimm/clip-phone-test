@@ -89,16 +89,16 @@ export function openPhone(code) {
       case 'lobby': return [head, el('h1', {}, 'You’re in'), el('p', {}, 'Teammates can scan the code and pick the same team.'),
         el('p', {}, `Teams so far: ${state.teams.map(t => t.name).join(', ')}.`),
         startButton(), button('Change team', () => { choosing = true; draw(); }, 'quiet')];
-      case 'loading': return [head, el('h1', {}, mine ? 'You’re next' : `${other} are next`), el('p', {}, 'The clip is loading on the shared screen.'), leader(),
-        mine && state.mode !== 'files' && button('Try another clip', () => send({type: 'skip'}), 'quiet'), own];
+      case 'loading': return [head, el('h1', {}, mine ? 'You’re next' : `${other} are next`), el('p', {}, state.ad ? 'YouTube is showing an ad on the shared screen. If it has a Skip button, use it there.' : 'The clip is loading on the shared screen.'), leader(),
+        mine && state.hanging && button('It hangs. Try another clip', () => send({type: 'skip'}), 'quiet'), own];
       case 'stuck': return [head, el('h1', {}, 'Clips are not loading'), el('p', {}, 'Nobody loses anything.'), button('Try again', () => send({type: 'retry'}), 'go'), own];
       case 'ready': return state.solo ? [head, el('h1', {}, 'Ready to play'), button('Start the clip', () => send({type: 'start'}), 'go'), own]
         : mine ? [head, el('h1', {}, armed ? 'Now lay it face down' : 'Your turn'),
         el('p', {}, armed ? 'The clip starts on the shared screen. Look up!' : 'Tap Ready, then lay this phone face down to start the clip.'),
         !armed && button('Ready', arm, 'go'), button('Start without turning it over', () => send({type: 'start'}), 'quiet')]
         : [head, el('h1', {}, `${other} start the clip`), el('p', {}, 'Listen along. You can disagree with their answer afterwards.'), own];
-      case 'placing': return mine ? [head, el('h1', {}, 'When did it come out?'), el('p', {}, `${state.song ? 'The film’s year, not the song’s. ' : ''}Swipe the timeline.`), ...placing(me.films),
-        (state.slow || state.heard) && button(state.heard ? 'No sound? Skip it, no miss' : 'Skip this clip, no miss', () => send({type: 'skip'}), 'quiet')]
+      case 'placing': return mine ? [head, el('h1', {}, 'When did it come out?'), el('p', {}, `${state.song ? 'The film’s year, not the song’s. ' : ''}Swipe the films.`), ...placing(me.films),
+        (state.slow || state.heard) && button(state.heard ? 'No sound? Skip it, no miss' : 'Skip this clip, no miss', () => send({type: 'skip'}), state.heard ? 'quiet hush' : 'quiet')]
         : [head, el('h1', {}, `${other} are deciding`), el('p', {}, 'Where would you put it?'), watching(state.teams[state.active].films, [{slot: state.pick, text: other}])];
       case 'disagree': return disagree(team, head, mine, other);
       case 'reveal': return [el('h1', {className: titleClass(state.result), 'aria-label': `${state.result.title}, ${state.result.year}`}, state.result.title), el('p', {}, state.headline),

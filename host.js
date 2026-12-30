@@ -32,7 +32,8 @@ export async function openHost() {
   let turn = 0;
   const log = entry => record.push({turn, ...entry});
   const youtube = new Clips('player', log), local = new LocalClips(log);
-  let clips = youtube;
+  let clips = youtube, hanging = false;
+  youtube.onAd = () => render();
   // Opened during the first tap, so the browser allows sound later.
   const playerOpen = youtube.open(FILMS.find(f => f.themes.length).themes[0][0]);
 
@@ -46,7 +47,7 @@ export async function openHost() {
   const teams = [];           // {name, phones: Set, here: plays on this screen}
   let online = [];
   let mode = 'theme', phase = 'lobby', game = null, preload = null, current = null, played = null, room;
-  let pick = null, bets = [], passed = new Set(), result = null, ended = '', heard = false, playing = false, picture = false, slow = false, deadline = 0, timer = null, starGiven = false, silent = false, unveiled = 0, best = null, stake = null;
+  let pick = null, bets = [], passed = new Set(), result = null, ended = '', heard = false, playing = false, picture = false, slow = false, deadline = 0, timer = null, watch = null, starGiven = false, silent = false, unveiled = 0, best = null, stake = null;
 
   try {
     room = await openRoom({onMessage, onPhones: ids => { online = ids; if (game) log({event: 'phones', count: ids.length}); render(); }});
@@ -110,7 +111,7 @@ export async function openHost() {
     const slot = game && openGaps(active().films).includes(m.slot) ? m.slot : null;
     if (m.type === 'begin' && (phase === 'lobby' || phase === 'over')) begin();
     else if (m.type === 'mode' && phase === 'lobby' && ['mix', 'theme', 'trailer', 'files'].includes(m.mode)) { mode = m.mode; render(); }
-    else if (m.type === 'skip' && phase === 'loading' && mine) clips.skipCurrent();
+    else if (m.type === 'skip' && phase === 'loading' && mine && clips.hangs) clips.skipCurrent();
     else if (m.type === 'skip' && phase === 'placing' && mine) { silent = heard; clips.stop(); } // Costs nothing: startClip moves on to another film.
     else if (m.type === 'retry' && phase === 'stuck') { game.deck.push(...game.failed.splice(0)); preloadNext(); turnStart(); }
     else if (m.type === 'start' && phase === 'ready' && mine) startClip(m.how === 'face down' ? 'face down' : 'tap');
@@ -173,6 +174,8 @@ export async function openHost() {
     pick = stake = null; bets = []; passed = new Set(); result = null; picture = slow = heard = starGiven = silent = false;
     phase = 'loading';
     render();
+    clearInterval(watch);
+    watch = setInterval(() => { if (hanging !== (phase === 'loading' && !!clips.hangs)) { hanging = !hanging; render(); } if (phase !== 'loading') clearInterval(watch); }, 500);
     // After a quick lock and reveal, the last clip may still be stopping. Its successor starts loading only then.
     await played;
     const p = preload, began = performance.now();
@@ -227,7 +230,7 @@ export async function openHost() {
     result = {...result, keeper, said};
     if (keeper !== game.active) active().missed.push({title: result.film.title, year: result.film.year, said});
     remember(result.film);
-    log({event: 'reveal', film: result.film.title, right: keeper === game.active, said, misses: active().misses, bets: bets.length});
+    log({event: 'reveal', film: result.film.title, by: here() ? wheel.way() || (compact() ? 'not moved' : 'click') : 'phone', right: keeper === game.active, said, misses: active().misses, bets: bets.length});
     phase = 'reveal';
     render();
     // Only now, or the next clip would be on screen while the teams still think about this one.
@@ -263,7 +266,7 @@ export async function openHost() {
       kind: phase === 'ready' ? preload.clip.kind : null,
       pick, bets, waiting: phase === 'disagree' ? game.players.map((p, i) => canBet(i)) : [],
       seconds: phase === 'disagree' ? Math.max(0, Math.ceil((deadline - Date.now()) / 1000)) : 0,
-      starGiven, heard, slow, song: current?.kind === 'theme', soon: phase === 'placing' || phase === 'disagree' ? current.film.year : null, headline: headline(), endNote: phase === 'over' ? endNote() : '', result: phase === 'reveal' ? {said: result.said, title: result.film.title, year: result.film.year, keeper: result.keeper} : null
+      starGiven, heard, slow, hanging, ad: !!clips.adNow, song: current?.kind === 'theme', soon: phase === 'placing' || phase === 'disagree' ? current.film.year : null, headline: headline(), endNote: phase === 'over' ? endNote() : '', result: phase === 'reveal' ? {said: result.said, title: result.film.title, year: result.film.year, keeper: result.keeper} : null
     };
   }
   function headline() {
@@ -291,7 +294,7 @@ export async function openHost() {
     drawStatus();
     if (phase !== 'reveal' && unveiled) { unveiled = 0; set.stop(); room3d.relight(); }
     clapper.classList.toggle('shut', phase === 'placing' || phase === 'disagree');
-    document.body.className = `host in-${phase}${stage.className === 'big' ? ' watching' : ''}${isNarrow() ? ' narrow' : isShort() ? ' short' : ''}${clips === local ? ' no-video' : ''}`;
+    document.body.className = `host in-${phase}${stage.className === 'big' ? ' watching' : stage.className === 'ad' ? ' ad-on' : ''}${isNarrow() ? ' narrow' : isShort() ? ' short' : ''}${clips === local ? ' no-video' : ''}`;
     if (!compact() || !game || phase === 'reveal') { side.replaceChildren(); wheel.drop(); }
     ({lobby, loading, stuck, ready, placing, disagree, reveal: revealed, over})[phase]();
   }
@@ -321,7 +324,7 @@ export async function openHost() {
   function drawStage() {
     const loading = preload && !preload.done && !playing;
     const big = playing && picture && current.kind === 'trailer';
-    stage.className = clips === local ? 'away' : big ? 'big' : playing || loading ? 'small' : 'away';
+    stage.className = clips === local ? 'away' : big ? 'big' : loading && clips.adNow && phase === 'loading' ? 'ad' : playing || loading ? 'small' : 'away';
   }
   // On a phone the buttons sit below the timeline, in reach of a thumb.
   const say = (title, ...rest) => {
@@ -365,7 +368,7 @@ export async function openHost() {
     return el('div', {className: 'own'}, button('Choose files', () => picker.click(), 'quiet'), el('p', {}, status));
   }
   function loading() {
-    say(here() ? 'You’re next' : `${active().name}, you’re next`, el('p', {}, clips === youtube ? 'The next clip is loading in the corner. If an ad has a Skip button, use it.' : 'The next song is loading.'), leader(), clips === youtube && fromScreen('Try another clip', {type: 'skip'}));
+    say(here() ? 'You’re next' : `${active().name}, you’re next`, el('p', {}, clips !== youtube ? 'The next song is loading.' : clips.adNow ? 'YouTube is showing an ad. If the video has a Skip button, use it there.' : 'The next clip is loading.'), leader(), hanging && fromScreen('It hangs. Try another clip', {type: 'skip'}));
     showLine();
   }
   function stuck() {
@@ -380,13 +383,13 @@ export async function openHost() {
   function placing() {
     const song = current.kind === 'theme', films = active().films, mine = here();
     const text = slow ? 'The clip has not started. If an ad is showing, let it finish or skip it. You can also skip this clip without a miss.'
-      : !heard ? 'The clip is starting.' : `${song ? 'The film’s year, not the song’s. ' : ''}${!mine ? 'Swipe the timeline on your phone, then lock it in.' : compact() ? 'Swipe the timeline.' : 'Click a gap or drag the sheet, then lock it in.'}`;
+      : !heard ? 'The clip is starting.' : `${song ? 'The film’s year, not the song’s. ' : ''}${!mine ? 'Swipe the films on your phone, then lock it in.' : compact() ? 'Swipe the films.' : 'Click a gap or drag the sheet, then lock it in.'}`;
     const go = mine && heard && button('', () => { if (compact()) pick = wheel.slot(); act(game.active, {type: 'lock'}); }, 'go');
     const name = slot => { if (go) go.textContent = `Lock in: ${gapName(films, slot).toLowerCase()}`; };
     const line = {slot: pick, live: !!mine, marks: mine ? [] : [{slot: pick, text: active().name}], onmove: name, onpick: point};
     name(pick);
     say(mine ? 'Which year?' : `${active().name}: which year?`, el('p', {}, text), go, slow && fromScreen('Skip this clip', {type: 'skip'}),
-      heard && mine && clips === youtube && button('No sound? Skip, no miss', () => act(game.active, {type: 'skip'}), 'quiet'));
+      heard && mine && clips === youtube && button('No sound? Skip it', () => act(game.active, {type: 'skip'}), 'quiet hush'));
     showLine({slot: pick, label: mine ? 'Here?' : `${active().name} here?`}, line);
   }
   function disagree() {
@@ -437,7 +440,7 @@ export async function openHost() {
   }
   function report() {
     const loads = record.filter(r => r.event === 'load'), turns = record.filter(r => r.event === 'turn');
-    return ['shared screen test 10', `clip length ${CLIP_SECONDS}`, navigator.userAgent,
+    return ['shared screen test 11', `clip length ${CLIP_SECONDS}`, navigator.userAgent,
       `turns ${turns.length}, turns that had to wait ${turns.filter(t => t.waited > 0).length}, waits ${turns.map(t => t.waited).join(' ')}`,
       `loads ${loads.length}, not ready ${loads.filter(l => l.result !== 'ready').map(l => l.id + ' ' + l.result).join('; ') || 'none'}`,
       ...record.map(r => JSON.stringify(r))].join('\n');
